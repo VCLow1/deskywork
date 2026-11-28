@@ -241,6 +241,34 @@ export default function AdminEspaces({ session }) {
 
   const getTypeInfo = (type) => ESPACE_TYPES.find(t => t.value === type) || ESPACE_TYPES[0];
 
+  // Contrôle qualité non bloquant (LOT 3 — Section 9) : détection doublon nom (insensible à la casse) ou photo partagée
+  const normalizeSpaceName = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalizePhotoUrl = (v) => String(v || '').trim();
+  const activeEspaces = espaces.filter((es) => !es.archived_at);
+
+  const duplicateNameMatch = (() => {
+    const target = normalizeSpaceName(form.nom);
+    if (!target) return null;
+    return activeEspaces.find((es) => es.id !== editId && normalizeSpaceName(es.nom) === target) || null;
+  })();
+
+  const duplicatePhotoMatch = (() => {
+    const target = normalizePhotoUrl(form.photo_url);
+    if (!target) return null;
+    return activeEspaces.find((es) => es.id !== editId && normalizePhotoUrl(es.photo_url) === target) || null;
+  })();
+
+  const nameCountMap = activeEspaces.reduce((acc, es) => {
+    const k = normalizeSpaceName(es.nom);
+    if (k) acc[k] = (acc[k] || 0) + 1;
+    return acc;
+  }, {});
+  const photoCountMap = activeEspaces.reduce((acc, es) => {
+    const k = normalizePhotoUrl(es.photo_url);
+    if (k) acc[k] = (acc[k] || 0) + 1;
+    return acc;
+  }, {});
+
   if (loading) return (
     <PortalLayout profile={profile} onLogout={() => supabase.auth.signOut()}>
       <div className="p-6">
@@ -965,6 +993,29 @@ export default function AdminEspaces({ session }) {
               </div>
             </div>
 
+            {/* Avertissements non bloquants : nom identique (insensible à la casse) ou même photo */}
+            {(duplicateNameMatch || duplicatePhotoMatch) && (
+              <div className="mb-5 p-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 space-y-1.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-amber-900">
+                  <span className="material-symbols-outlined text-amber-600" style={{ fontSize: 18 }}>warning</span>
+                  <span>Avertissement qualité (non bloquant)</span>
+                </div>
+                {duplicateNameMatch && (
+                  <p>
+                    Un autre espace porte déjà un nom identique (insensible à la casse) : <strong>« {duplicateNameMatch.nom} »</strong>. Pensez à différencier les noms pour éviter toute confusion lors des réservations.
+                  </p>
+                )}
+                {duplicatePhotoMatch && (
+                  <p>
+                    Cette photo est déjà utilisée par l&apos;espace <strong>« {duplicatePhotoMatch.nom} »</strong>. Utiliser une photo distincte facilite le repérage par les membres.
+                  </p>
+                )}
+                <p className="text-amber-800/90 italic">
+                  Vous pouvez tout de même enregistrer cet espace si cette configuration est volontaire.
+                </p>
+              </div>
+            )}
+
             <div className="flex gap-3 pt-4 border-t border-outline-variant/10">
               <button onClick={() => { setShowForm(false); setEditId(null); setForm({ ...EMPTY_FORM }); }}
                 className="px-5 py-2.5 border border-outline-variant/30 text-on-surface-variant rounded-xl font-semibold text-sm hover:bg-surface-container transition-colors">
@@ -1045,6 +1096,23 @@ export default function AdminEspaces({ session }) {
                         <p className="text-xs text-on-surface-variant line-clamp-2 mb-3">
                           {espace.description}
                         </p>
+                      )}
+
+                      {!espace.archived_at && ((nameCountMap[normalizeSpaceName(espace.nom)] || 0) > 1 || (photoCountMap[normalizePhotoUrl(espace.photo_url)] || 0) > 1) && (
+                        <div className="flex flex-wrap gap-1.5 mb-3">
+                          {(nameCountMap[normalizeSpaceName(espace.nom)] || 0) > 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+                              <span className="material-symbols-outlined" style={{ fontSize: 13 }}>warning</span>
+                              Nom en doublon
+                            </span>
+                          )}
+                          {(photoCountMap[normalizePhotoUrl(espace.photo_url)] || 0) > 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+                              <span className="material-symbols-outlined" style={{ fontSize: 13 }}>photo_library</span>
+                              Photo partagée
+                            </span>
+                          )}
+                        </div>
                       )}
 
                       <div className="grid grid-cols-2 gap-2 text-xs text-on-surface-variant mb-3 bg-surface-container-low/40 p-2.5 rounded-2xl">

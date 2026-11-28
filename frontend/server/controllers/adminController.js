@@ -105,6 +105,8 @@ async function updateTenant(req, res) {
     req.body.equipements !== undefined ||
     req.body.domiciliation !== undefined ||
     req.body.module_formations_actif !== undefined ||
+    req.body.canaux_communaute_actif !== undefined ||
+    req.body.delai_desinscription_formation_heures !== undefined ||
     req.body.tva_defaut_pct !== undefined ||
     req.body.taxes_facturation !== undefined ||
     req.body.finance_rules !== undefined ||
@@ -121,6 +123,11 @@ async function updateTenant(req, res) {
     if (req.body.tarif_depassement_heure !== undefined) nextSettings.tarif_depassement_heure = Number(req.body.tarif_depassement_heure) || 0;
     if (req.body.auto_confirmation !== undefined) nextSettings.auto_confirmation = Boolean(req.body.auto_confirmation);
     if (req.body.module_formations_actif !== undefined) nextSettings.module_formations_actif = Boolean(req.body.module_formations_actif);
+    if (req.body.canaux_communaute_actif !== undefined) nextSettings.canaux_communaute_actif = Boolean(req.body.canaux_communaute_actif);
+    if (req.body.delai_desinscription_formation_heures !== undefined) {
+      const h = parseInt(req.body.delai_desinscription_formation_heures, 10);
+      nextSettings.delai_desinscription_formation_heures = Number.isFinite(h) && h >= 0 ? h : 24;
+    }
     if (req.body.tva_defaut_pct !== undefined) nextSettings.tva_defaut_pct = Number(req.body.tva_defaut_pct) >= 0 ? Number(req.body.tva_defaut_pct) : DEFAULT_TVA_PCT;
     if (req.body.taxes_facturation && typeof req.body.taxes_facturation === 'object') {
       const tf = { ...(curSettings.taxes_facturation || {}), ...req.body.taxes_facturation };

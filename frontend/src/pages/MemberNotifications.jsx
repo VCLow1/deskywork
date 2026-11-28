@@ -15,12 +15,12 @@ function getTypeIcon(type = '') {
 }
 
 function getTypeColor(type = '') {
-  if (type.includes('formation') || type.includes('inscription')) return 'rgba(255,176,32,0.12)';
-  if (type.includes('reservation') || type.includes('session')) return 'rgba(0,84,203,0.09)';
-  if (type.includes('payment') || type.includes('paiement') || type.includes('facture')) return 'rgba(47,190,143,0.09)';
-  if (type.includes('message')) return 'rgba(139,92,246,0.1)';
+  if (type.includes('formation') || type.includes('inscription')) return 'rgba(255,176,32,0.14)';
+  if (type.includes('reservation') || type.includes('session')) return 'rgba(249,93,0,0.10)';
+  if (type.includes('payment') || type.includes('paiement') || type.includes('facture')) return 'rgba(47,190,143,0.12)';
+  if (type.includes('message') || type.includes('demande')) return 'rgba(249,93,0,0.12)';
   if (type.includes('abonnement')) return 'rgba(249,93,0,0.09)';
-  return 'rgba(0,13,35,0.09)';
+  return 'rgba(16,15,13,0.07)';
 }
 
 function getRelativeTime(dateStr) {
@@ -83,7 +83,7 @@ function NotificationItem({ notification, onClick }) {
         cursor: 'pointer',
         transition: 'all 0.2s ease',
         boxShadow: isRead
-          ? '0 2px 8px rgba(16,35,63,0.04)'
+          ? '0 2px 8px rgba(16,15,13,0.04)'
           : '0 4px 16px rgba(249,93,0,0.08)',
       }}
       onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
@@ -123,10 +123,10 @@ function NotificationItem({ notification, onClick }) {
           </p>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 11, color: '#9ca3af' }}>{getRelativeTime(created_at)}</span>
+          <span style={{ fontSize: 12, color: '#6b7280' }}>{getRelativeTime(created_at)}</span>
           {notification.canal && (
             <span style={{
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: 700,
               padding: '2px 8px',
               borderRadius: 9999,
@@ -136,7 +136,7 @@ function NotificationItem({ notification, onClick }) {
               alignItems: 'center',
               gap: 4,
             }}>
-              <span className="material-symbols-outlined" style={{ fontSize: 11 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 13 }}>
                 {notification.canal === 'Dashboard' || notification.canal === 'In-App' ? 'notifications' : 'mail'}
               </span>
               {notification.canal === 'Dashboard' ? 'In-App' : 'E-mail'}
@@ -318,7 +318,7 @@ export default function MemberNotifications({ session }) {
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                 minWidth: 24, height: 24, padding: '0 8px',
                 borderRadius: 99, background: '#f95d00',
-                fontSize: 11, fontWeight: 800, color: '#ffffff',
+                fontSize: 12, fontWeight: 800, color: '#ffffff',
               }}>
                 {unreadCount}
               </span>
@@ -399,8 +399,8 @@ export default function MemberNotifications({ session }) {
               return (
                 <div key={group}>
                   <p style={{
-                    fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
-                    letterSpacing: '0.12em', color: '#9ca3af', margin: '0 0 10px 4px',
+                    fontSize: 12, fontWeight: 700, textTransform: 'uppercase',
+                    letterSpacing: '0.1em', color: '#6b7280', margin: '0 0 10px 4px',
                     fontFamily: 'Sora, sans-serif',
                   }}>
                     {group}

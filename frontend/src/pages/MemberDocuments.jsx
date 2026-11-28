@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { documentsApi } from '../services/api';
 import PortalLayout from '../components/layout/PortalLayout';
+import FileUploadField from '../components/common/FileUploadField';
 
 const DOC_TYPE_LABELS = {
   reglement_interieur:      { label: 'Règlement intérieur',         icon: 'gavel',          required: true },
@@ -23,8 +24,7 @@ export default function MemberDocuments({ session }) {
   const [error,     setError]     = useState('');
   const [uploading, setUploading] = useState(false);
   const [accepting, setAccepting] = useState('');
-  const fileRef = useRef(null);
-  const [uploadForm, setUploadForm] = useState({ type_doc: 'cin_passeport', nom: '' });
+  const [uploadForm, setUploadForm] = useState({ type_doc: 'cin_passeport', nom: '', url: '', fileName: '' });
 
   useEffect(() => { loadData(); }, [session]);
   useEffect(() => { if (success) { const t = setTimeout(() => setSuccess(''), 3500); return () => clearTimeout(t); } }, [success]);
@@ -60,24 +60,18 @@ export default function MemberDocuments({ session }) {
 
   const handleUpload = async () => {
     if (!uploadForm.nom.trim()) { setError('Veuillez saisir un nom pour le document.'); return; }
+    if (!uploadForm.url) { setError('Veuillez déposer un fichier avant d\'ajouter.'); return; }
     setUploading(true);
     try {
-      // Si un fichier est sélectionné, upload vers Supabase Storage
-      let url = null;
-      if (fileRef.current?.files?.[0]) {
-        const file = fileRef.current.files[0];
-        const path = `${session.user.id}/${Date.now()}_${file.name}`;
-        const { error: upErr } = await supabase.storage.from('documents').upload(path, file, { upsert: true });
-        if (upErr) throw upErr;
-        const { data: urlData } = supabase.storage.from('documents').getPublicUrl(path);
-        url = urlData.publicUrl;
-      }
-      await documentsApi.upload({ ...uploadForm, url });
+      await documentsApi.upload({
+        type_doc: uploadForm.type_doc,
+        nom: uploadForm.nom.trim(),
+        url: uploadForm.url,
+      });
       setSuccess('Document ajouté.');
-      setUploadForm({ type_doc: 'cin_passeport', nom: '' });
-      if (fileRef.current) fileRef.current.value = '';
+      setUploadForm({ type_doc: 'cin_passeport', nom: '', url: '', fileName: '' });
       await loadData();
-    } catch (e) { setError('Erreur upload : ' + e.message); }
+    } catch (e) { setError('Erreur lors du téléversement : ' + e.message); }
     finally { setUploading(false); }
   };
 
@@ -210,7 +204,7 @@ export default function MemberDocuments({ session }) {
                       </a>
                     )}
                     {doc.signe && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Signé</span>
+                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Signé</span>
                     )}
                   </div>
                 );
@@ -218,37 +212,41 @@ export default function MemberDocuments({ session }) {
             </div>
           )}
 
-          {/* Formulaire upload */}
-          <div className="border-t border-outline-variant/10 pt-4">
-            <p className="text-xs font-semibold uppercase tracking-widest text-on-surface-variant mb-3">Ajouter un document</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+          {/* Formulaire upload unique RG-73 */}
+          <div className="border-t border-outline-variant/10 pt-4 space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-widest text-on-surface-variant">Ajouter un document</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-widest text-on-surface-variant mb-1">Type</label>
+                <label className="block text-xs font-semibold uppercase tracking-widest text-on-surface-variant mb-1">Type</label>
                 <select value={uploadForm.type_doc}
                   onChange={e => setUploadForm(f => ({ ...f, type_doc: e.target.value }))}
-                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-low px-3 py-2.5 text-sm outline-none focus:border-secondary">
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-low px-3 py-2.5 text-sm outline-none focus:border-[#f95d00]">
                   {Object.entries(DOC_TYPE_LABELS).filter(([k]) => !['reglement_interieur', 'politique_confidentialite'].includes(k)).map(([k, v]) => (
                     <option key={k} value={k}>{v.label}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-widest text-on-surface-variant mb-1">Nom</label>
+                <label className="block text-xs font-semibold uppercase tracking-widest text-on-surface-variant mb-1">Nom</label>
                 <input value={uploadForm.nom} onChange={e => setUploadForm(f => ({ ...f, nom: e.target.value }))}
                   placeholder="Ex : CIN_AliBen.pdf"
-                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-low px-3 py-2.5 text-sm outline-none focus:border-secondary" />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-widest text-on-surface-variant mb-1">Fichier</label>
-                <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png"
-                  className="w-full text-xs text-on-surface-variant file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-secondary/10 file:text-secondary" />
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-low px-3 py-2.5 text-sm outline-none focus:border-[#f95d00]" />
               </div>
             </div>
-            <button onClick={handleUpload} disabled={uploading}
-              className="flex items-center gap-2 px-4 py-2 bg-secondary text-white rounded-xl font-bold text-sm hover:bg-secondary/90 disabled:opacity-50">
-              {uploading
-                ? <><span className="animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full inline-block" />Upload…</>
-                : <><span className="material-symbols-outlined" style={{ fontSize: 14 }}>upload</span>Ajouter</>}
+            <FileUploadField
+              folder="documents"
+              label="Déposer ou sélectionner votre pièce justificative"
+              hint="PDF, JPG, PNG, WebP ou Word — 5 Mo maximum"
+              uploadedFileName={uploadForm.fileName}
+              onUploaded={({ publicUrl, fileName }) => {
+                setUploadForm((f) => ({ ...f, url: publicUrl, fileName, nom: f.nom || fileName.replace(/\.[^/.]+$/, '') }));
+              }}
+              onError={(m) => m && setError(m)}
+            />
+            <button onClick={handleUpload} disabled={uploading || !uploadForm.url}
+              style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-sm hover:opacity-95 disabled:opacity-50 cursor-pointer">
+              {uploading ? 'Enregistrement…' : <><span className="material-symbols-outlined" style={{ fontSize: 15 }}>upload</span>Ajouter</>}
             </button>
           </div>
         </div>

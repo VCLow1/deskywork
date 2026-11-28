@@ -2,8 +2,8 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PortalLayout from '../components/layout/PortalLayout';
 import { useSessionUser } from '../hooks/useSessionUser';
-import { tenantAdminApi } from '../services/api';
-import { formatDateTimeDMY } from '../utils/format';
+import { tenantAdminApi, rgpdApi } from '../services/api';
+import { formatDateTimeDMY, formatDateDMY } from '../utils/format';
 import TunisianPhoneInput from '../components/common/TunisianPhoneInput';
 import AdminCancellationPolicy from './AdminCancellationPolicy';
 import AdminTeam from './AdminTeam';
@@ -15,6 +15,7 @@ const SETTINGS_TABS = [
   { id: 'taxes', label: 'Taxes et facturation', icon: 'receipt_long' },
   { id: 'equipe', label: 'Équipe et rôles', icon: 'badge' },
   { id: 'notifications', label: 'Notifications et modèles', icon: 'notifications_active' },
+  { id: 'rgpd', label: 'Demandes RGPD', icon: 'shield_person' },
   { id: 'abonnement', label: 'Mon abonnement DESKYWORK', icon: 'workspace_premium' },
   { id: 'journal', label: "Journal d'activité", icon: 'history' },
   { id: 'integrations', label: 'Intégrations', icon: 'extension' },
@@ -48,8 +49,14 @@ export default function AdminSettings({ session }) {
   const [etabForm, setEtabForm] = useState({
     nom: '', description: '', adresse: '', ville: '', pays: 'Tunisie',
     email: '', telephone: '', site_web: '',
-    activite: 'mixte', module_formations_actif: true, auto_confirmation: false, tarif_depassement_heure: 0,
+    activite: 'mixte', module_formations_actif: true, canaux_communaute_actif: false,
+    delai_desinscription_formation_heures: 24, auto_confirmation: false, tarif_depassement_heure: 0,
   });
+
+  // File Demandes RGPD (LOT 3 — RM-35 + RT-04)
+  const [rgpdList, setRgpdList] = useState([]);
+  const [rgpdLoading, setRgpdLoading] = useState(false);
+  const [processingRgpdId, setProcessingRgpdId] = useState('');
 
   const [taxesForm, setTaxesForm] = useState({
     tva_defaut_pct: 19,
@@ -113,6 +120,8 @@ export default function AdminSettings({ session }) {
         site_web: t.site_web || '',
         activite: s.activite || 'mixte',
         module_formations_actif: s.module_formations_actif !== false,
+        canaux_communaute_actif: s.canaux_communaute_actif === true,
+        delai_desinscription_formation_heures: Number(s.delai_desinscription_formation_heures ?? 24),
         auto_confirmation: Boolean(s.auto_confirmation),
         tarif_depassement_heure: Number(s.tarif_depassement_heure || 0),
       });
@@ -165,9 +174,58 @@ export default function AdminSettings({ session }) {
     }
   };
 
+  const loadRgpdRequests = async () => {
+    setRgpdLoading(true);
+    try {
+      const res = await rgpdApi.getAdminRequests();
+      setRgpdList(res.demandes || []);
+    } catch (e) {
+      setError(e.message || 'Impossible de charger les demandes RGPD.');
+      setRgpdList([]);
+    } finally {
+      setRgpdLoading(false);
+    }
+  };
+
+  const handleAnonymizeRgpd = async (demande) => {
+    const memberName = demande.profiles ? `${demande.profiles.prenom || ''} ${demande.profiles.nom || ''}`.trim() : 'ce membre';
+    const ok = window.confirm(
+      `Exécuter l'anonymisation RGPD (RT-04) pour ${memberName} ?\n\nLes données personnelles (nom, e-mail, téléphone, CIN, photo) seront définitivement anonymisées et le compte suspendu.\nLes ${demande.accounting_records_count || 0} pièce(s) comptable(s) légale(s) (reçus et factures) seront conservées intactes.`
+    );
+    if (!ok) return;
+    setProcessingRgpdId(demande.id);
+    setError('');
+    try {
+      const res = await rgpdApi.anonymizeRequest(demande.id);
+      showToast(res?.message || 'Données personnelles anonymisées (RT-04).');
+      await loadRgpdRequests();
+    } catch (err) {
+      setError(err.message || "Erreur lors de l'anonymisation.");
+    } finally {
+      setProcessingRgpdId('');
+    }
+  };
+
+  const handleRejectRgpd = async (demande) => {
+    const motif = window.prompt('Motif du refus de la demande RGPD :');
+    if (motif === null) return;
+    setProcessingRgpdId(demande.id);
+    setError('');
+    try {
+      await rgpdApi.processRequest(demande.id, { statut: 'refuse', details: motif.trim() || 'Demande refusée par l\'administrateur' });
+      showToast('Demande RGPD marquée comme refusée.');
+      await loadRgpdRequests();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setProcessingRgpdId('');
+    }
+  };
+
   useEffect(() => { loadSettings(); }, []);
   useEffect(() => {
     if (tab === 'journal') loadLogs();
+    if (tab === 'rgpd') loadRgpdRequests();
   }, [tab, logActionFilter, logEntityFilter]);
 
   const handleSaveEtab = async (e) => {
@@ -186,6 +244,8 @@ export default function AdminSettings({ session }) {
         site_web: etabForm.site_web,
         activite: etabForm.activite,
         module_formations_actif: etabForm.module_formations_actif,
+        canaux_communaute_actif: etabForm.canaux_communaute_actif,
+        delai_desinscription_formation_heures: Number(etabForm.delai_desinscription_formation_heures ?? 24),
         auto_confirmation: etabForm.auto_confirmation,
         tarif_depassement_heure: etabForm.tarif_depassement_heure,
       });
@@ -363,6 +423,29 @@ export default function AdminSettings({ session }) {
                 <label className="block text-xs font-bold uppercase text-on-surface-variant mb-1">Majoration dépassement (DT/h)</label>
                 <input type="number" min="0" step="0.001" value={etabForm.tarif_depassement_heure} onChange={(e) => setEtabForm((f) => ({ ...f, tarif_depassement_heure: e.target.value }))} className="w-full px-3.5 py-2.5 rounded-xl border border-outline-variant/30 text-sm" />
               </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-on-surface-variant mb-1">Délai limite désinscription formation (h — RG-49)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="168"
+                  value={etabForm.delai_desinscription_formation_heures}
+                  onChange={(e) => setEtabForm((f) => ({ ...f, delai_desinscription_formation_heures: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-outline-variant/30 text-sm"
+                />
+              </div>
+              <div className="flex items-center justify-between p-3.5 rounded-xl border border-outline-variant/25 bg-surface-container-low/40">
+                <div>
+                  <p className="text-sm font-bold text-primary">Canaux communauté (Espace Membre)</p>
+                  <p className="text-xs text-on-surface-variant">Masqué par défaut ; active l&apos;onglet Canaux dans la messagerie membre.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={etabForm.canaux_communaute_actif}
+                  onChange={(e) => setEtabForm((f) => ({ ...f, canaux_communaute_actif: e.target.checked }))}
+                  className="w-5 h-5 accent-[#f95d00] shrink-0"
+                />
+              </div>
             </div>
 
             <div className="flex justify-end">
@@ -491,6 +574,104 @@ export default function AdminSettings({ session }) {
                 {saving ? 'Enregistrement…' : 'Enregistrer les notifications'}
               </button>
             </div>
+          </div>
+        )}
+
+        {tab === 'rgpd' && (
+          <div className="bg-surface-container-lowest rounded-3xl p-6 border border-outline-variant/15 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-sora font-bold text-lg text-primary">File « Demandes RGPD » (RT-04)</h2>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  L&apos;anonymisation supprime toutes les données personnelles identifiantes (nom, e-mail, téléphone, CIN, photo) tout en conservant intactes les pièces comptables légales (reçus et factures).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadRgpdRequests}
+                className="px-3.5 py-2 rounded-xl border border-outline-variant/25 text-xs font-bold hover:border-[#f95d00] hover:text-[#f95d00] self-start cursor-pointer"
+              >
+                Actualiser
+              </button>
+            </div>
+
+            {rgpdLoading ? (
+              <div className="py-10 text-center text-sm text-on-surface-variant">Chargement des demandes RGPD…</div>
+            ) : rgpdList.length === 0 ? (
+              <div className="py-10 text-center text-sm text-on-surface-variant">Aucune demande RGPD soumise pour le moment.</div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-outline-variant/15">
+                <table className="w-full min-w-[680px] text-left border-collapse text-xs sm:text-sm">
+                  <thead>
+                    <tr className="bg-[#fff3eb] text-[#9a3412] border-b border-[#f95d00]/25 text-xs uppercase tracking-wider">
+                      <th className="py-3 px-4 font-bold">Date</th>
+                      <th className="py-3 px-4 font-bold">Membre</th>
+                      <th className="py-3 px-4 font-bold">Type</th>
+                      <th className="py-3 px-4 font-bold">Pièces comptables (RT-04)</th>
+                      <th className="py-3 px-4 font-bold">Statut</th>
+                      <th className="py-3 px-4 font-bold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/10">
+                    {rgpdList.map((d) => {
+                      const memberName = d.profiles ? `${d.profiles.prenom || ''} ${d.profiles.nom || ''}`.trim() : 'Utilisateur';
+                      const isPending = ['en_attente', 'en_cours'].includes(d.statut);
+                      return (
+                        <tr key={d.id} className="hover:bg-surface-container-low/40">
+                          <td className="py-3 px-4 whitespace-nowrap text-on-surface-variant">{formatDateDMY(d.created_at)}</td>
+                          <td className="py-3 px-4">
+                            <p className="font-bold text-primary">{memberName || 'Utilisateur anonymisé'}</p>
+                            <p className="text-xs text-on-surface-variant">{d.profiles?.email || '—'}</p>
+                          </td>
+                          <td className="py-3 px-4 font-semibold capitalize">{String(d.type_demande || '').replace(/_/g, ' ')}</td>
+                          <td className="py-3 px-4">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-orange-50 text-[#c2410c] border border-orange-200">
+                              {d.accounting_records_count || 0} conservée(s)
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                              d.statut === 'traite' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                              d.statut === 'refuse' ? 'bg-red-50 text-red-700 border-red-200' :
+                              'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}>
+                              {d.statut === 'traite' ? 'Traitée' : d.statut === 'refuse' ? 'Refusée' : 'En attente'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                            {isPending && d.type_demande === 'suppression' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={processingRgpdId === d.id}
+                                  onClick={() => handleAnonymizeRgpd(d)}
+                                  style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+                                  className="px-3 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                >
+                                  {processingRgpdId === d.id ? 'Anonymisation…' : 'Anonymiser (RT-04)'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={processingRgpdId === d.id}
+                                  onClick={() => handleRejectRgpd(d)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-xs font-bold text-on-surface-variant cursor-pointer"
+                                >
+                                  Refuser
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-xs text-on-surface-variant">
+                                {d.anonymized_at ? `Anonymisé le ${formatDateDMY(d.anonymized_at)}` : 'Clôturée'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

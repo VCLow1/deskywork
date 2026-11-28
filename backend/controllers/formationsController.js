@@ -1,12 +1,50 @@
-// controllers/formationsController.js — MODULE G : Formations catalogue & creation
+// controllers/formationsController.js — MODULE G : Formations catalogue & creation (RM-28 à RM-30, RG-49)
 const { supabaseAdmin } = require('../config/supabase');
 const {
   getBookingAvailability,
   createReservationWithPayment,
+  insertWithColumnFallback,
   FORMATION_ROOM_UNAVAILABLE,
 } = require('../models/helpers');
 const { applyTenantFilter } = require('../middleware/guards');
 const { broadcastNouvelleFormation } = require('../services/notificationService');
+const { roundMillime, computeTTC, computeHTFromTTC } = require('../models/pricingMath');
+
+function computeFormationPricing(f, defaultTva = 19) {
+  const tvaPct = Number.isFinite(Number(f?.tva_pct)) && Number(f.tva_pct) >= 0
+    ? Number(f.tva_pct)
+    : Number(defaultTva ?? 19);
+  const rawPrix = Number(f?.prix_inscription ?? 0);
+  const rawHt = Number(f?.prix_ht ?? 0);
+  const rawTtc = Number(f?.prix_ttc ?? 0);
+  const isMarkedFree = Boolean(f?.est_gratuit || f?.programme?.includes('[SESSION_GRATUITE]'));
+  const isFree = isMarkedFree || (rawPrix <= 0 && rawHt <= 0 && rawTtc <= 0);
+
+  if (isFree) {
+    return { prix_ht: 0, tva_pct: tvaPct, prix_ttc: 0, prix_inscription: 0, est_gratuit: true };
+  }
+  if (rawHt > 0) {
+    const ht = roundMillime(rawHt);
+    const ttc = rawTtc > 0 ? roundMillime(rawTtc) : computeTTC(ht, tvaPct);
+    return { prix_ht: ht, tva_pct: tvaPct, prix_ttc: ttc, prix_inscription: ttc, est_gratuit: false };
+  }
+  const ttc = roundMillime(rawTtc > 0 ? rawTtc : rawPrix);
+  const ht = computeHTFromTTC(ttc, tvaPct);
+  return { prix_ht: ht, tva_pct: tvaPct, prix_ttc: ttc, prix_inscription: ttc, est_gratuit: false };
+}
+
+async function loadTenantSettingsMap(tenantIds) {
+  const unique = [...new Set((tenantIds || []).filter(Boolean))];
+  if (unique.length === 0) return {};
+  try {
+    const { data } = await supabaseAdmin.from('tenants').select('id, nom, ville, settings').in('id', unique);
+    const map = {};
+    (data || []).forEach((t) => { map[t.id] = t; });
+    return map;
+  } catch (_) {
+    return {};
+  }
+}
 
 async function listFormations(req, res) {
   try {
@@ -61,17 +99,40 @@ async function listFormations(req, res) {
     }
     if (error) return res.status(500).json({ error: error.message });
 
+    const tenantMap = await loadTenantSettingsMap((data || []).map((f) => f.tenant_id));
+
     const formatted = await Promise.all((data || []).map(async (f) => {
-      const { count } = await supabaseAdmin
-        .from('inscriptions_formations')
-        .select('*', { count: 'exact', head: true })
-        .eq('formation_id', f.id)
-        .neq('statut', 'annulee');
+      const [{ count: confirmedCount }, { count: waitlistCount }] = await Promise.all([
+        supabaseAdmin
+          .from('inscriptions_formations')
+          .select('*', { count: 'exact', head: true })
+          .eq('formation_id', f.id)
+          .eq('statut', 'confirmee'),
+        supabaseAdmin
+          .from('inscriptions_formations')
+          .select('*', { count: 'exact', head: true })
+          .eq('formation_id', f.id)
+          .eq('statut', 'en_attente'),
+      ]);
+      const tInfo = tenantMap[f.tenant_id] || {};
+      const tSettings = tInfo.settings || {};
+      const pricing = computeFormationPricing(f, tSettings.tva_defaut_pct ?? 19);
+      const delaiDesinscription = Number(
+        f.delai_desinscription_heures ?? tSettings.delai_desinscription_formation_heures ?? 24
+      );
+      const confirmed = confirmedCount || 0;
+      const cap = Math.max(0, Number(f.capacite_max || 0));
       return {
         ...f,
-        est_gratuit: Boolean(f.programme?.includes('[SESSION_GRATUITE]')),
-        nb_inscrits: count || 0,
-        places_restantes: f.capacite_max - (count || 0),
+        ...pricing,
+        categorie: f.categorie || f.thematique || f.profiles?.specialite || 'Atelier',
+        salle_nom: f.espaces?.nom || null,
+        etablissement: tInfo.nom || f.etablissement || null,
+        ville: tInfo.ville || f.ville || null,
+        delai_desinscription_heures: delaiDesinscription,
+        nb_inscrits: confirmed,
+        nb_liste_attente: waitlistCount || 0,
+        places_restantes: Math.max(0, cap - confirmed),
       };
     }));
 
@@ -91,11 +152,20 @@ async function getFormation(req, res) {
 
     if (error || !data) return res.status(404).json({ error: 'Formation introuvable.' });
 
-    const { data: inscrits, count } = await supabaseAdmin
+    const { data: inscrits } = await supabaseAdmin
       .from('inscriptions_formations')
-      .select('*, profiles!user_id (id, nom, prenom, email, telephone)', { count: 'exact' })
+      .select('*, profiles!user_id (id, nom, prenom, email, telephone)')
       .eq('formation_id', req.params.id)
       .neq('statut', 'annulee');
+
+    const confirmedList = (inscrits || []).filter((i) => i.statut === 'confirmee');
+    const waitlistList = (inscrits || []).filter((i) => i.statut === 'en_attente');
+    const tenantMap = await loadTenantSettingsMap([data.tenant_id]);
+    const tSettings = tenantMap[data.tenant_id]?.settings || {};
+    const pricing = computeFormationPricing(data, tSettings.tva_defaut_pct ?? 19);
+    const delaiDesinscription = Number(
+      data.delai_desinscription_heures ?? tSettings.delai_desinscription_formation_heures ?? 24
+    );
 
     const isStaff = ['super_admin', 'admin', 'staff'].includes(req.profile.role);
     const isFormateur = req.profile.role === 'formateur' && data.formateur_id === req.user.id;
@@ -103,9 +173,13 @@ async function getFormation(req, res) {
     res.json({
       formation: {
         ...data,
-        est_gratuit: Boolean(data.programme?.includes('[SESSION_GRATUITE]')),
-        nb_inscrits: count || 0,
-        places_restantes: data.capacite_max - (count || 0),
+        ...pricing,
+        categorie: data.categorie || data.thematique || data.profiles?.specialite || 'Atelier',
+        salle_nom: data.espaces?.nom || null,
+        delai_desinscription_heures: delaiDesinscription,
+        nb_inscrits: confirmedList.length,
+        nb_liste_attente: waitlistList.length,
+        places_restantes: Math.max(0, (data.capacite_max || 0) - confirmedList.length),
       },
       participants: (isStaff || isFormateur) ? (inscrits || []) : [],
     });
@@ -197,9 +271,25 @@ async function createFormation(req, res) {
     }
 
     const isExplicitlyFree = req.body.est_gratuit === true || req.body.is_gratuit === true;
+    const tvaPct = Number.isFinite(Number(req.body.tva_pct)) && Number(req.body.tva_pct) >= 0 ? Number(req.body.tva_pct) : 19;
     let numericPrice = parseFloat(prix_inscription);
     if (isNaN(numericPrice) || numericPrice < 0) numericPrice = 0;
-    if (isExplicitlyFree) numericPrice = 0;
+    const rawHt = parseFloat(req.body.prix_ht);
+    const rawTtc = parseFloat(req.body.prix_ttc);
+    let prixHt = 0;
+    let prixTtc = 0;
+    if (!isExplicitlyFree) {
+      if (!isNaN(rawHt) && rawHt > 0) {
+        prixHt = roundMillime(rawHt);
+        prixTtc = !isNaN(rawTtc) && rawTtc > 0 ? roundMillime(rawTtc) : computeTTC(prixHt, tvaPct);
+      } else {
+        prixTtc = roundMillime(!isNaN(rawTtc) && rawTtc > 0 ? rawTtc : numericPrice);
+        prixHt = prixTtc > 0 ? computeHTFromTTC(prixTtc, tvaPct) : 0;
+      }
+      numericPrice = prixTtc;
+    } else {
+      numericPrice = 0;
+    }
 
     let finalProg = programme || '';
     if (isExplicitlyFree && !finalProg.includes('[SESSION_GRATUITE]')) {
@@ -208,15 +298,24 @@ async function createFormation(req, res) {
       finalProg = finalProg.replace(/🎓 \[SESSION_GRATUITE\]\n?/, '').trim();
     }
 
+    const delaiDes = req.body.delai_desinscription_heures !== undefined
+      ? Math.max(0, parseInt(req.body.delai_desinscription_heures, 10) || 0)
+      : 24;
+
     const insertPayload = {
       titre,
       description: description || null,
+      categorie: req.body.categorie || 'Atelier',
       formateur_id,
       espace_id: espace_id || null,
       date_debut,
       date_fin,
       capacite_max: parseInt(capacite_max),
       prix_inscription: numericPrice,
+      prix_ht: prixHt,
+      tva_pct: tvaPct,
+      prix_ttc: prixTtc,
+      delai_desinscription_heures: delaiDes,
       programme: finalProg || null,
       prerequis: prerequis || null,
       materiel: materiel || null,
@@ -225,22 +324,12 @@ async function createFormation(req, res) {
     };
     if (reservationId) insertPayload.reservation_id = reservationId;
 
-    let { data, error } = await supabaseAdmin
-      .from('formations')
-      .insert(insertPayload)
-      .select(`*, profiles!fk_formations_formateur_profiles (id, nom, prenom), espaces (id, nom, type)`)
-      .single();
-
-    if (error && reservationId && /reservation_id/.test(error.message || '')) {
-      delete insertPayload.reservation_id;
-      const retry = await supabaseAdmin
-        .from('formations')
-        .insert(insertPayload)
-        .select(`*, profiles!fk_formations_formateur_profiles (id, nom, prenom), espaces (id, nom, type)`)
-        .single();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await insertWithColumnFallback(
+      supabaseAdmin,
+      'formations',
+      insertPayload,
+      { select: `*, profiles!fk_formations_formateur_profiles (id, nom, prenom), espaces (id, nom, type)` }
+    );
 
     if (error) {
       if (reservationId) {
@@ -276,7 +365,11 @@ async function updateFormation(req, res) {
     const isFormateur = req.profile.role === 'formateur' && existing.formateur_id === req.user.id;
     if (!isStaff && !isFormateur) return res.status(403).json({ error: 'Droits insuffisants.' });
 
-    const allowed = ['titre', 'description', 'espace_id', 'date_debut', 'date_fin', 'capacite_max', 'prix_inscription', 'statut', 'programme', 'prerequis', 'materiel'];
+    const allowed = [
+      'titre', 'description', 'categorie', 'espace_id', 'date_debut', 'date_fin',
+      'capacite_max', 'prix_inscription', 'prix_ht', 'tva_pct', 'prix_ttc',
+      'delai_desinscription_heures', 'statut', 'programme', 'prerequis', 'materiel',
+    ];
     const updates = { updated_at: new Date().toISOString() };
     for (const key of allowed) {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
@@ -437,4 +530,5 @@ module.exports = {
   createFormation,
   updateFormation,
   deleteFormation,
+  computeFormationPricing,
 };

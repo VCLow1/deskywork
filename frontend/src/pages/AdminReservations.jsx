@@ -578,7 +578,7 @@ export default function AdminReservations({ session }) {
                             </div>
                           </td>
 
-                          {/* Espace & Unité */}
+                          {/* Espace & Unité (séparation stricte salle vs titre formation) */}
                           <td className="py-2.5 px-3 font-semibold text-primary">
                             <div className="flex items-center gap-1.5">
                               <span className="material-symbols-outlined text-[#f95d00] shrink-0" style={{ fontSize: 16 }}>meeting_room</span>
@@ -587,6 +587,21 @@ export default function AdminReservations({ session }) {
                             {b.unite?.code && (
                               <p className="text-xs text-on-surface-variant pl-5">Unité : {b.unite.code}</p>
                             )}
+                            {(() => {
+                              let formTitre = null;
+                              if (b.notes) {
+                                try {
+                                  const parsed = typeof b.notes === 'string' ? JSON.parse(b.notes) : b.notes;
+                                  if (parsed?.formation_titre) formTitre = parsed.formation_titre;
+                                } catch (_) {}
+                              }
+                              return formTitre ? (
+                                <p className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff3eb] text-[#c2410c] border border-[#f95d00]/25 text-xs font-bold max-w-[190px] truncate" title={`Formation : ${formTitre}`}>
+                                  <span className="material-symbols-outlined shrink-0" style={{ fontSize: 12 }}>school</span>
+                                  <span className="truncate">Formation : {formTitre}</span>
+                                </p>
+                              ) : null;
+                            })()}
                           </td>
 
                           {/* Date & Heures strictes Africa/Tunis jj/mm/aaaa 24h */}

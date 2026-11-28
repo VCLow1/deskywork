@@ -362,7 +362,7 @@ export default function MemberPayments({ session }) {
                     onClick={() => { setReceiptStatusFilter(f.key); setCurrentPage(1); }}
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                       receiptStatusFilter === f.key
-                        ? 'bg-[#100f0d] text-white border-[#100f0d]'
+                        ? 'bg-[#f95d00] text-white border-[#f95d00]'
                         : 'bg-surface-container-low/50 text-on-surface-variant border-outline-variant/20'
                     }`}
                   >
@@ -382,14 +382,14 @@ export default function MemberPayments({ session }) {
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[640px] text-left border-collapse text-sm">
                       <thead>
-                        <tr className="bg-[#100f0d] text-white text-xs uppercase tracking-wider">
-                          <th className="px-5 py-3.5">Date</th>
-                          <th className="px-5 py-3.5">Numéro de reçu</th>
-                          <th className="px-5 py-3.5">Libellé</th>
-                          <th className="px-5 py-3.5">Mode</th>
-                          <th className="px-5 py-3.5">Montant</th>
-                          <th className="px-5 py-3.5">Statut</th>
-                          <th className="px-5 py-3.5 text-right">Reçu PDF</th>
+                        <tr className="bg-[#fff3eb] dark:bg-[#f95d00]/15 text-[#9a3412] dark:text-[#ffb07c] border-b border-[#f95d00]/25 text-xs uppercase tracking-wider">
+                          <th className="px-5 py-3.5 font-bold">Date</th>
+                          <th className="px-5 py-3.5 font-bold">Numéro de reçu</th>
+                          <th className="px-5 py-3.5 font-bold">Libellé</th>
+                          <th className="px-5 py-3.5 font-bold">Mode</th>
+                          <th className="px-5 py-3.5 font-bold">Montant</th>
+                          <th className="px-5 py-3.5 font-bold">Statut</th>
+                          <th className="px-5 py-3.5 font-bold text-right">Reçu PDF</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-outline-variant/10">
@@ -449,14 +449,14 @@ export default function MemberPayments({ session }) {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[640px] text-left border-collapse text-sm">
                   <thead>
-                    <tr className="bg-[#100f0d] text-white text-xs uppercase tracking-wider">
-                      <th className="px-5 py-3.5">Numéro</th>
-                      <th className="px-5 py-3.5">Type</th>
-                      <th className="px-5 py-3.5">Date</th>
-                      <th className="px-5 py-3.5">Montant HT</th>
-                      <th className="px-5 py-3.5">Montant TTC</th>
-                      <th className="px-5 py-3.5">Statut</th>
-                      <th className="px-5 py-3.5 text-right">Document</th>
+                    <tr className="bg-[#fff3eb] dark:bg-[#f95d00]/15 text-[#9a3412] dark:text-[#ffb07c] border-b border-[#f95d00]/25 text-xs uppercase tracking-wider">
+                      <th className="px-5 py-3.5 font-bold">Numéro</th>
+                      <th className="px-5 py-3.5 font-bold">Type</th>
+                      <th className="px-5 py-3.5 font-bold">Date</th>
+                      <th className="px-5 py-3.5 font-bold">Montant HT</th>
+                      <th className="px-5 py-3.5 font-bold">Montant TTC</th>
+                      <th className="px-5 py-3.5 font-bold">Statut</th>
+                      <th className="px-5 py-3.5 font-bold text-right">Document</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/10">

@@ -456,18 +456,45 @@ async function myFormations(req, res) {
   try {
     let { data, error } = await supabaseAdmin
       .from('inscriptions_formations')
-      .select('*, formations (id, titre, date_debut, date_fin, statut, prix), paiements (id, mode, statut, montant)')
-      .eq('membre_id', req.user.id)
+      .select(`
+        *,
+        formations (
+          id, titre, description, categorie, date_debut, date_fin, statut,
+          prix_inscription, prix_ht, tva_pct, prix_ttc, delai_desinscription_heures, programme, tenant_id,
+          espaces (id, nom, type),
+          profiles!fk_formations_formateur_profiles (id, nom, prenom)
+        ),
+        paiements (id, mode, statut, montant)
+      `)
+      .eq('user_id', req.user.id)
       .order('created_at', { ascending: false });
 
     if (error && (error.code === 'PGRST200' || /relationship|column/i.test(error.message))) {
-      const fb = await supabaseAdmin
+      let fb = await supabaseAdmin
         .from('inscriptions_formations')
         .select('*')
-        .or(`membre_id.eq.${req.user.id},user_id.eq.${req.user.id}`)
+        .eq('user_id', req.user.id)
         .order('created_at', { ascending: false });
+      if (fb.error) {
+        fb = await supabaseAdmin
+          .from('inscriptions_formations')
+          .select('*')
+          .eq('membre_id', req.user.id)
+          .order('created_at', { ascending: false });
+      }
       data = fb.data || [];
       error = fb.error;
+
+      if (data.length > 0) {
+        const fIds = [...new Set(data.map((i) => i.formation_id).filter(Boolean))];
+        const { data: fRows } = await supabaseAdmin
+          .from('formations')
+          .select('*, espaces(id, nom, type)')
+          .in('id', fIds);
+        const fMap = {};
+        (fRows || []).forEach((f) => { fMap[f.id] = f; });
+        data = data.map((i) => ({ ...i, formations: fMap[i.formation_id] || null }));
+      }
     }
 
     if (error) {

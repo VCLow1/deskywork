@@ -5,6 +5,27 @@ const { applyTenantFilter } = require('../middleware/guards');
 const { notifyNouveauMembre, sendNotification } = require('../services/notificationService');
 const { issueDynamicMemberQr } = require('../models/dynamicQr');
 
+function computeProfileCompleteness(profile = {}) {
+  const entreprise = profile.entreprise || profile.notifications?.entreprise || '';
+  const checks = [
+    { key: 'prenom', label: 'Prénom', ok: Boolean(String(profile.prenom || '').trim()) },
+    { key: 'nom', label: 'Nom', ok: Boolean(String(profile.nom || '').trim()) },
+    { key: 'email', label: 'Adresse e-mail', ok: Boolean(String(profile.email || '').trim()) },
+    { key: 'telephone', label: 'Téléphone (+216)', ok: Boolean(String(profile.telephone || '').trim()) },
+    { key: 'cin', label: 'Numéro CIN', ok: Boolean(String(profile.cin || '').trim()) },
+    { key: 'entreprise', label: 'Entreprise / Organisation', ok: Boolean(String(entreprise).trim()) },
+    { key: 'photo_url', label: 'Photo de profil', ok: Boolean(String(profile.photo_url || '').trim()) },
+  ];
+  const filled = checks.filter((c) => c.ok).length;
+  const percent = Math.round((filled / checks.length) * 100);
+  return {
+    percent,
+    filled,
+    total: checks.length,
+    missing: checks.filter((c) => !c.ok).map(({ key, label }) => ({ key, label })),
+  };
+}
+
 async function getMe(req, res) {
   try {
     const isStaff = ['super_admin', 'admin', 'staff'].includes(req.profile.role);
@@ -19,7 +40,13 @@ async function getMe(req, res) {
       return res.status(404).json({ error: 'Profil introuvable.' });
     }
 
-    res.json({ profile: sanitizeProfileForClient(profile, isStaff) });
+    const enriched = {
+      ...sanitizeProfileForClient(profile, isStaff),
+      entreprise: profile.entreprise || profile.notifications?.entreprise || '',
+    };
+    const completeness = computeProfileCompleteness(enriched);
+
+    res.json({ profile: enriched, completeness });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -27,7 +54,7 @@ async function getMe(req, res) {
 
 async function updateMe(req, res) {
   try {
-    const allowed = ['nom', 'prenom', 'telephone', 'cin', 'type_membre', 'photo_url', 'canal_notification', 'notifications'];
+    const allowed = ['nom', 'prenom', 'email', 'telephone', 'cin', 'entreprise', 'type_membre', 'photo_url', 'canal_notification', 'notifications'];
     const updates = {};
 
     for (const field of allowed) {
@@ -45,26 +72,77 @@ async function updateMe(req, res) {
       return res.status(400).json({ error: 'type_membre invalide.' });
     }
 
+    if (updates.email !== undefined) {
+      const cleanEmail = String(updates.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+      }
+      updates.email = cleanEmail;
+    }
+
     // CDC v3.0 — D2 : seul le canal « email » (+ in-app) est supporté en v1.
     if (updates.canal_notification !== undefined) updates.canal_notification = 'email';
+    const existingNotifObj = (req.profile?.notifications && typeof req.profile.notifications === 'object')
+      ? { ...req.profile.notifications }
+      : {};
     if (updates.notifications && typeof updates.notifications === 'object') {
-      updates.notifications = { ...updates.notifications, canal: 'email' };
+      updates.notifications = { ...existingNotifObj, ...updates.notifications, canal: 'email' };
+    }
+    if (updates.entreprise !== undefined) {
+      const cleanEnt = String(updates.entreprise || '').trim();
+      updates.entreprise = cleanEnt || null;
+      updates.notifications = {
+        ...(updates.notifications || existingNotifObj),
+        entreprise: cleanEnt || '',
+      };
     }
 
     updates.updated_at = new Date().toISOString();
 
-    const { data, error } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from('profiles')
       .update(updates)
       .eq('id', req.user.id)
       .select()
       .single();
 
+    // Résilience pré-migration si la colonne `entreprise` n'est pas encore ajoutée en base
+    if (error && /entreprise/i.test(error.message || '')) {
+      const retryUpdates = { ...updates };
+      delete retryUpdates.entreprise;
+      const retry = await supabaseAdmin
+        .from('profiles')
+        .update(retryUpdates)
+        .eq('id', req.user.id)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) {
       return res.status(400).json({ error: error.message });
     }
 
-    res.json({ profile: sanitizeProfileForClient(data, false) });
+    // Synchroniser l'adresse e-mail dans Supabase Auth si modifiée
+    if (updates.email && updates.email !== req.user.email) {
+      try {
+        await supabaseAdmin.auth.admin.updateUserById(req.user.id, {
+          email: updates.email,
+          email_confirm: true,
+        });
+      } catch (authErr) {
+        console.warn('⚠️ Sync email Supabase Auth:', authErr.message);
+      }
+    }
+
+    const enriched = {
+      ...sanitizeProfileForClient(data, false),
+      entreprise: data.entreprise || data.notifications?.entreprise || '',
+    };
+    const completeness = computeProfileCompleteness(enriched);
+
+    res.json({ profile: enriched, completeness });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -702,4 +780,5 @@ module.exports = {
   getMember,
   sendWelcomeEmail,
   testNotification,
+  computeProfileCompleteness,
 };

@@ -7,8 +7,11 @@ export const documentsApi = {
   setContent: (payload) =>
     apiFetch('/api/documents/content', { method: 'PUT', body: JSON.stringify(payload) }),
   getMyDocuments: () => apiFetch('/api/members/me/documents-k'),
+  getMyDocumentsHub: () => apiFetch('/api/members/me/documents-hub'),
   upload: (payload) =>
     apiFetch('/api/members/me/documents-k', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteDocument: (id) =>
+    apiFetch(`/api/members/me/documents-k/${id}`, { method: 'DELETE' }),
   accept: (type_doc) =>
     apiFetch('/api/members/me/accept', { method: 'POST', body: JSON.stringify({ type_doc }) }),
   getSignDocument: (token) =>

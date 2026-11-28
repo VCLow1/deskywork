@@ -43,7 +43,22 @@ export default function MemberRGPD({ session }) {
     finally { setLoading(false); }
   };
 
+  const handleExport = async (format) => {
+    setSubmitting(`export-${format}`);
+    setError('');
+    try {
+      await rgpdApi.exportData(format);
+      setSuccess(`Vos données personnelles (${format.toUpperCase()}) ont été exportées.`);
+      await loadData();
+    } catch (e) { setError(e.message); }
+    finally { setSubmitting(''); }
+  };
+
   const handleRequest = async (type) => {
+    if (type === 'export') return handleExport('json');
+    if (type === 'suppression' && !window.confirm('Soumettre une demande de suppression de compte ? Vos données personnelles seront anonymisées par l\'administrateur tout en conservant les pièces comptables légales (RT-04).')) {
+      return;
+    }
     setSubmitting(type);
     setError('');
     try {
@@ -159,21 +174,30 @@ export default function MemberRGPD({ session }) {
                     <p className="font-semibold text-primary text-sm">{label}</p>
                     <p className="text-xs text-on-surface-variant mt-0.5">{desc}</p>
                   </div>
-                  <div className="shrink-0">
+                  <div className="shrink-0 flex flex-wrap gap-1.5">
                     {pending ? (
-                      <span className={`text-[10px] font-bold px-2 py-1 rounded-full border ${STATUT_STYLES.en_attente}`}>
+                      <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${STATUT_STYLES.en_attente}`}>
                         En attente
                       </span>
+                    ) : key === 'export' ? (
+                      <>
+                        <button onClick={() => handleExport('json')} disabled={Boolean(submitting)}
+                          className="px-3 py-1.5 rounded-xl font-bold text-xs bg-[#f95d00] text-white hover:opacity-95 disabled:opacity-50 cursor-pointer">
+                          {submitting === 'export-json' ? '…' : 'JSON'}
+                        </button>
+                        <button onClick={() => handleExport('zip')} disabled={Boolean(submitting)}
+                          className="px-3 py-1.5 rounded-xl font-bold text-xs border border-[#f95d00]/40 text-[#c2410c] bg-[#f95d00]/8 hover:bg-[#f95d00]/15 disabled:opacity-50 cursor-pointer">
+                          {submitting === 'export-zip' ? '…' : 'ZIP'}
+                        </button>
+                      </>
                     ) : (
                       <button onClick={() => handleRequest(key)} disabled={submitting === key}
-                        className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all disabled:opacity-50 ${
+                        className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all disabled:opacity-50 cursor-pointer ${
                           isDanger
-                            ? 'bg-red-500 text-white hover:bg-red-600'
-                            : 'bg-secondary text-white hover:bg-secondary/90'
+                            ? 'bg-red-600 text-white hover:bg-red-700'
+                            : 'bg-[#f95d00] text-white hover:opacity-95'
                         }`}>
-                        {submitting === key
-                          ? <span className="animate-spin w-3 h-3 border-2 border-white border-t-transparent rounded-full inline-block" />
-                          : key === 'export' ? 'Exporter' : 'Demander'}
+                        {submitting === key ? '…' : 'Demander'}
                       </button>
                     )}
                   </div>
@@ -199,7 +223,7 @@ export default function MemberRGPD({ session }) {
                       <p className="font-semibold text-primary text-sm">{info?.label || d.type_demande}</p>
                       <p className="text-xs text-on-surface-variant">{new Date(d.created_at).toLocaleDateString('fr-FR')}</p>
                     </div>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${STATUT_STYLES[d.statut]}`}>
+                    <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${STATUT_STYLES[d.statut]}`}>
                       {STATUT_LABELS[d.statut]}
                     </span>
                   </div>

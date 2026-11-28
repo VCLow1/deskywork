@@ -1,18 +1,68 @@
-// controllers/conversationsController.js — MESSAGERIE (Temps réel)
+// controllers/conversationsController.js — MESSAGERIE & DEMANDES SUPPORT (LOT 3 RM-31)
+const crypto = require('crypto');
 const { supabaseAdmin } = require('../config/supabase');
 const { applyTenantFilter } = require('../middleware/guards');
-const { emitToUser } = require('../services/socketService');
+const { emitToUser, emitNotification } = require('../services/socketService');
 const { ensureConversationLinks, notifyNewMessage } = require('../services/messagingService');
+const { logActivity } = require('../models/activityLogger');
 
-// Garantir l'existence d'un canal communautaire pour chaque coworking et y inscrire l'utilisateur
+const DEMANDE_TYPES = ['probleme', 'facture', 'materiel', 'autre'];
+const DEMANDE_TYPE_LABELS = {
+  probleme: 'Problème',
+  facture: 'Facture',
+  materiel: 'Matériel',
+  autre: 'Autre',
+};
+const DEMANDE_STATUTS = ['ouverte', 'en_cours', 'resolue'];
+const DEMANDE_STATUT_LABELS = {
+  ouverte: 'Ouverte',
+  en_cours: 'En cours',
+  resolue: 'Résolue',
+};
+
+function isMissingSchemaError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  const code = String(err?.code || '');
+  return (
+    code === '42703' ||
+    code === '42P01' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the') ||
+    msg.includes('schema cache')
+  );
+}
+
+async function getTenantSettings(tenantId) {
+  if (!tenantId) return {};
+  try {
+    const { data } = await supabaseAdmin
+      .from('tenants')
+      .select('settings')
+      .eq('id', tenantId)
+      .maybeSingle();
+    return data?.settings && typeof data.settings === 'object' ? data.settings : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+async function isCommunityChannelsEnabled(tenantId) {
+  const settings = await getTenantSettings(tenantId);
+  // RM-31 : Canaux masqués par défaut sauf si explicitement activés par l'établissement
+  return settings.canaux_communaute_actif === true;
+}
+
+// Garantir l'existence d'un canal communautaire pour le coworking uniquement si activé
 async function ensureCommunityChannels(userId, tenantId = null) {
   try {
-    const { data: tenants } = await supabaseAdmin
-      .from('tenants')
-      .select('id, nom, is_active')
-      .eq('is_active', true);
+    let q = supabaseAdmin.from('tenants').select('id, nom, is_active, settings').eq('is_active', true);
+    if (tenantId) q = q.eq('id', tenantId);
+    const { data: tenants } = await q;
 
     for (const t of tenants || []) {
+      if (t.settings?.canaux_communaute_actif !== true) continue;
       const channelTitle = `Canal Communauté — ${t.nom}`;
       let { data: channel } = await supabaseAdmin
         .from('conversations')
@@ -60,9 +110,13 @@ async function listConversations(req, res) {
   try {
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
+    const effectiveTenantId = req.tenantId || req.profile?.tenant_id || null;
+    const canauxEnabled = await isCommunityChannelsEnabled(effectiveTenantId);
 
-    // Initialise les canaux communautaires pour l'utilisateur
-    await ensureCommunityChannels(req.user.id, req.tenantId);
+    // N'initialise les canaux communautaires que si activés par l'établissement
+    if (canauxEnabled) {
+      await ensureCommunityChannels(req.user.id, effectiveTenantId);
+    }
 
     const { data: memberships, error: mErr } = await supabaseAdmin
       .from('conversation_members')
@@ -72,7 +126,9 @@ async function listConversations(req, res) {
     if (mErr) return res.status(500).json({ error: mErr.message });
 
     const convIds = (memberships || []).map(m => m.conversation_id);
-    if (convIds.length === 0) return res.json({ conversations: [], total: 0 });
+    if (convIds.length === 0) {
+      return res.json({ conversations: [], canaux_communaute_actif: canauxEnabled, total: 0 });
+    }
 
     const { data: conversations, error, count } = await supabaseAdmin
       .from('conversations')
@@ -83,7 +139,13 @@ async function listConversations(req, res) {
 
     if (error) return res.status(500).json({ error: error.message });
 
-    const enriched = await Promise.all((conversations || []).map(async (conv) => {
+    const visibleConversations = (conversations || []).filter((conv) => {
+      if (canauxEnabled) return true;
+      const isChannel = conv.type === 'group' || /canal/i.test(conv.title || '');
+      return !isChannel;
+    });
+
+    const enriched = await Promise.all(visibleConversations.map(async (conv) => {
       const { data: lastMsg } = await supabaseAdmin
         .from('messages')
         .select('id, content, sender_id, created_at, profiles(id, prenom, nom, role)')
@@ -105,7 +167,11 @@ async function listConversations(req, res) {
       return { ...conv, last_message: lastMsg, unread_count: unreadCount || 0 };
     }));
 
-    res.json({ conversations: enriched, pagination: { page: parseInt(page), limit: parseInt(limit), total: count || 0 } });
+    res.json({
+      conversations: enriched,
+      canaux_communaute_actif: canauxEnabled,
+      pagination: { page: parseInt(page), limit: parseInt(limit), total: canauxEnabled ? (count || 0) : enriched.length },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -483,7 +549,287 @@ async function listAdminConversations(req, res) {
       );
     }
 
-    res.json({ conversations: result, pagination: { page: parseInt(page), limit: parseInt(limit), total: count || 0 } });
+    const canauxEnabled = await isCommunityChannelsEnabled(req.tenantId);
+    res.json({
+      conversations: result,
+      canaux_communaute_actif: canauxEnabled,
+      pagination: { page: parseInt(page), limit: parseInt(limit), total: count || 0 },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// ── DEMANDES SUPPORT MEMBRES (RM-31 + Amendement Admin) ─────────────────────
+
+async function listMyDemandes(req, res) {
+  try {
+    const effectiveTenantId = req.tenantId || req.profile?.tenant_id || null;
+    const { data, error } = await supabaseAdmin
+      .from('demandes_support')
+      .select('*')
+      .eq('user_id', req.user.id)
+      .order('created_at', { ascending: false });
+
+    if (!error) {
+      return res.json({ demandes: data || [] });
+    }
+
+    if (!isMissingSchemaError(error)) {
+      return res.status(500).json({ error: error.message });
+    }
+
+    // Fallback pré-migration dans tenants.settings.member_demandes_support
+    const settings = await getTenantSettings(effectiveTenantId);
+    const list = Array.isArray(settings.member_demandes_support) ? settings.member_demandes_support : [];
+    const own = list
+      .filter((d) => d.user_id === req.user.id)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    return res.json({ demandes: own, storage: 'settings_fallback' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+async function createMyDemande(req, res) {
+  try {
+    const rawType = String(req.body?.type || 'autre').trim().toLowerCase();
+    const type = DEMANDE_TYPES.includes(rawType) ? rawType : null;
+    const sujet = String(req.body?.sujet || '').trim();
+    const description = String(req.body?.description || '').trim();
+
+    if (!type) {
+      return res.status(400).json({ error: 'Type de demande invalide (probleme, facture, materiel, autre).' });
+    }
+    if (!sujet || sujet.length < 3) {
+      return res.status(400).json({ error: 'Veuillez indiquer un sujet (au moins 3 caractères).' });
+    }
+    if (!description || description.length < 5) {
+      return res.status(400).json({ error: 'Veuillez décrire votre demande (au moins 5 caractères).' });
+    }
+
+    const effectiveTenantId = req.tenantId || req.profile?.tenant_id || null;
+    const now = new Date().toISOString();
+    let created = null;
+
+    const { data, error } = await supabaseAdmin
+      .from('demandes_support')
+      .insert({
+        tenant_id: effectiveTenantId,
+        user_id: req.user.id,
+        type,
+        sujet,
+        description,
+        statut: 'ouverte',
+      })
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      created = data;
+    } else if (isMissingSchemaError(error)) {
+      const settings = await getTenantSettings(effectiveTenantId);
+      const list = Array.isArray(settings.member_demandes_support) ? [...settings.member_demandes_support] : [];
+      created = {
+        id: crypto.randomUUID(),
+        tenant_id: effectiveTenantId,
+        user_id: req.user.id,
+        type,
+        sujet,
+        description,
+        statut: 'ouverte',
+        reponse_admin: null,
+        traite_par: null,
+        traite_at: null,
+        created_at: now,
+        updated_at: now,
+      };
+      list.unshift(created);
+      if (effectiveTenantId) {
+        await supabaseAdmin
+          .from('tenants')
+          .update({ settings: { ...settings, member_demandes_support: list.slice(0, 500) }, updated_at: now })
+          .eq('id', effectiveTenantId);
+      }
+    } else {
+      return res.status(400).json({ error: error?.message || 'Impossible de créer la demande.' });
+    }
+
+    // Notifier l'équipe admin/staff de l'établissement
+    try {
+      const memberName = `${req.profile?.prenom || ''} ${req.profile?.nom || ''}`.trim() || req.user.email || 'Un membre';
+      const typeLabel = DEMANDE_TYPE_LABELS[type] || type;
+      let staffQuery = supabaseAdmin
+        .from('profiles')
+        .select('id')
+        .in('role', ['super_admin', 'admin', 'staff']);
+      if (effectiveTenantId) staffQuery = staffQuery.eq('tenant_id', effectiveTenantId);
+      const { data: staffRows } = await staffQuery;
+      for (const s of staffRows || []) {
+        const notif = {
+          user_id: s.id,
+          type: 'nouvelle_demande_support',
+          canal: 'Dashboard',
+          message: `Nouvelle demande (${typeLabel}) de ${memberName} : « ${sujet} ». [Lien: /admin/messages?tab=demandes]`,
+        };
+        await supabaseAdmin.from('notifications').insert(notif).catch(() => {});
+        try { emitNotification(s.id, notif); } catch (_) {}
+      }
+    } catch (_) {}
+
+    await logActivity(supabaseAdmin, {
+      tenantId: effectiveTenantId,
+      actor: req.profile,
+      action: 'creation',
+      entiteType: 'demande_support',
+      entiteId: created.id,
+      details: `Demande support (${DEMANDE_TYPE_LABELS[type]}) : ${sujet}`,
+    }).catch(() => {});
+
+    res.status(201).json({
+      demande: created,
+      message: 'Votre demande a bien été transmise à l\'équipe de l\'établissement.',
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+async function listAdminDemandes(req, res) {
+  try {
+    const { statut, type } = req.query;
+    const effectiveTenantId = req.tenantId || req.profile?.tenant_id || null;
+    const canauxEnabled = await isCommunityChannelsEnabled(effectiveTenantId);
+
+    let rows = [];
+    let query = supabaseAdmin
+      .from('demandes_support')
+      .select('*, profiles!user_id(id, nom, prenom, email, telephone)')
+      .order('created_at', { ascending: false });
+    query = applyTenantFilter(query, req);
+    if (statut && DEMANDE_STATUTS.includes(statut)) query = query.eq('statut', statut);
+    if (type && DEMANDE_TYPES.includes(type)) query = query.eq('type', type);
+
+    const { data, error } = await query;
+    if (!error) {
+      rows = data || [];
+    } else if (isMissingSchemaError(error)) {
+      const settings = await getTenantSettings(effectiveTenantId);
+      let list = Array.isArray(settings.member_demandes_support) ? settings.member_demandes_support : [];
+      if (statut && DEMANDE_STATUTS.includes(statut)) list = list.filter((d) => d.statut === statut);
+      if (type && DEMANDE_TYPES.includes(type)) list = list.filter((d) => d.type === type);
+      const userIds = [...new Set(list.map((d) => d.user_id).filter(Boolean))];
+      let profMap = {};
+      if (userIds.length > 0) {
+        const { data: profs } = await supabaseAdmin
+          .from('profiles')
+          .select('id, nom, prenom, email, telephone')
+          .in('id', userIds);
+        (profs || []).forEach((p) => { profMap[p.id] = p; });
+      }
+      rows = list.map((d) => ({ ...d, profiles: profMap[d.user_id] || null }));
+    } else {
+      return res.status(500).json({ error: error.message });
+    }
+
+    const enriched = rows.map((d) => ({
+      ...d,
+      membre: d.profiles || null,
+      type_label: DEMANDE_TYPE_LABELS[d.type] || d.type,
+      statut_label: DEMANDE_STATUT_LABELS[d.statut] || d.statut,
+    }));
+
+    res.json({
+      demandes: enriched,
+      canaux_communaute_actif: canauxEnabled,
+      counts: {
+        total: enriched.length,
+        ouverte: enriched.filter((d) => d.statut === 'ouverte').length,
+        en_cours: enriched.filter((d) => d.statut === 'en_cours').length,
+        resolue: enriched.filter((d) => d.statut === 'resolue').length,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+async function updateAdminDemande(req, res) {
+  try {
+    const id = req.params.id;
+    const { statut, reponse_admin } = req.body || {};
+
+    if (statut !== undefined && !DEMANDE_STATUTS.includes(statut)) {
+      return res.status(400).json({ error: 'Statut invalide (ouverte, en_cours, resolue).' });
+    }
+
+    const effectiveTenantId = req.tenantId || req.profile?.tenant_id || null;
+    const now = new Date().toISOString();
+    let updated = null;
+
+    const patch = { updated_at: now, traite_par: req.user.id, traite_at: now };
+    if (statut !== undefined) patch.statut = statut;
+    if (reponse_admin !== undefined) patch.reponse_admin = String(reponse_admin || '').trim() || null;
+
+    let q = supabaseAdmin.from('demandes_support').update(patch).eq('id', id);
+    if (req.profile?.role !== 'super_admin' && effectiveTenantId) {
+      q = q.eq('tenant_id', effectiveTenantId);
+    }
+    const { data, error } = await q.select('*').maybeSingle();
+
+    if (!error && data) {
+      updated = data;
+    } else if (isMissingSchemaError(error)) {
+      const settings = await getTenantSettings(effectiveTenantId);
+      const list = Array.isArray(settings.member_demandes_support) ? [...settings.member_demandes_support] : [];
+      const idx = list.findIndex((d) => d.id === id);
+      if (idx < 0) return res.status(404).json({ error: 'Demande introuvable.' });
+      updated = { ...list[idx], ...patch };
+      list[idx] = updated;
+      if (effectiveTenantId) {
+        await supabaseAdmin
+          .from('tenants')
+          .update({ settings: { ...settings, member_demandes_support: list }, updated_at: now })
+          .eq('id', effectiveTenantId);
+      }
+    } else if (!data) {
+      return res.status(404).json({ error: 'Demande introuvable.' });
+    } else {
+      return res.status(400).json({ error: error.message });
+    }
+
+    // Notifier le membre de la mise à jour de sa demande
+    if (updated?.user_id) {
+      try {
+        const stLabel = DEMANDE_STATUT_LABELS[updated.statut] || updated.statut;
+        const notif = {
+          user_id: updated.user_id,
+          type: 'demande_support_maj',
+          canal: 'Dashboard',
+          message: `Votre demande « ${updated.sujet} » est passée au statut ${stLabel}${updated.reponse_admin ? ' — Une réponse de l\'équipe est disponible.' : '.'} [Lien: /dashboard/messages?tab=demandes]`,
+        };
+        await supabaseAdmin.from('notifications').insert(notif).catch(() => {});
+        try { emitNotification(updated.user_id, notif); } catch (_) {}
+      } catch (_) {}
+    }
+
+    await logActivity(supabaseAdmin, {
+      tenantId: effectiveTenantId,
+      actor: req.profile,
+      action: 'changement_statut',
+      entiteType: 'demande_support',
+      entiteId: updated.id,
+      details: `Demande « ${updated.sujet} » → ${DEMANDE_STATUT_LABELS[updated.statut] || updated.statut}`,
+    }).catch(() => {});
+
+    res.json({
+      demande: {
+        ...updated,
+        type_label: DEMANDE_TYPE_LABELS[updated.type] || updated.type,
+        statut_label: DEMANDE_STATUT_LABELS[updated.statut] || updated.statut,
+      },
+      message: 'Demande mise à jour.',
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -501,4 +847,9 @@ module.exports = {
   listTeam,
   createAdminConversation,
   listAdminConversations,
+  listMyDemandes,
+  createMyDemande,
+  listAdminDemandes,
+  updateAdminDemande,
+  isCommunityChannelsEnabled,
 };

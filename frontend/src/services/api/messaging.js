@@ -21,6 +21,16 @@ export const messagingApi = {
   markAsRead: (convId) =>
     apiFetch(`/api/conversations/${convId}/read`, { method: 'PATCH' }),
   getUnreadCount: () => apiFetch('/api/messages/unread-count'),
+  // Demandes support membres (LOT 3 — RM-31 + Amendement Admin)
+  getMyDemandes: () => apiFetch('/api/member/demandes'),
+  createDemande: (payload) =>
+    apiFetch('/api/member/demandes', { method: 'POST', body: JSON.stringify(payload) }),
+  getAdminDemandes: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiFetch(`/api/admin/demandes${qs ? `?${qs}` : ''}`);
+  },
+  updateAdminDemande: (id, payload) =>
+    apiFetch(`/api/admin/demandes/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   // Admin
   getAdminConversations: (params = {}) => {
     const qs = new URLSearchParams(params).toString();

@@ -6,8 +6,27 @@
  * MODULE L — RGPD
  * MODULE N — Multi-sites
  */
+const crypto = require('crypto');
 const express = require('express');
-const { getBookingAvailability, canMarkReservationNoShow, insertWithColumnFallback } = require('../models/helpers');
+const { getBookingAvailability, canMarkReservationNoShow, insertWithColumnFallback, sanitizeProfileForClient } = require('../models/helpers');
+const { buildZipBuffer } = require('../models/zipBuilder');
+const { logActivity } = require('../models/activityLogger');
+const { requirePermission } = require('../middleware/requirePermission');
+const { emitNotification } = require('../services/socketService');
+
+function isMissingSchemaError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  const code = String(err?.code || '');
+  return (
+    code === '42703' ||
+    code === '42P01' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the') ||
+    msg.includes('schema cache')
+  );
+}
 
 // ─── Factory : reçoit les dépendances au moment du require() ─────────────
 module.exports = function createRouter({ supabaseAdmin, authenticate, requireRoles, applyTenantFilter }) {
@@ -1251,6 +1270,104 @@ router.post('/members/me/documents-k', authenticate, async (req, res) => {
   }
 });
 
+// GET /api/members/me/documents-hub — Hub unifié Mes documents (contrats, domiciliation, factures, pièces déposées)
+router.get('/members/me/documents-hub', authenticate, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const tenantId = req.tenantId || req.profile?.tenant_id || null;
+
+    const [docsRes, profileRes, subsRes, invoicesRes, tenantRes] = await Promise.all([
+      supabaseAdmin.from('documents_membres').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      supabaseAdmin.from('profiles').select('id, documents, entreprise').eq('id', userId).maybeSingle(),
+      supabaseAdmin.from('abonnements').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      supabaseAdmin.from('devis_factures').select('*').eq('user_id', userId).in('type', ['facture', 'avoir']).order('created_at', { ascending: false }),
+      tenantId ? supabaseAdmin.from('tenants').select('id, nom, settings').eq('id', tenantId).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
+
+    const tableDocs = docsRes.error ? [] : (docsRes.data || []);
+    const legacyDocs = Array.isArray(profileRes?.data?.documents)
+      ? profileRes.data.documents.map((d, idx) => ({
+          id: `legacy-${idx}`,
+          legacy_index: idx,
+          type_doc: d.type || 'autre',
+          nom: d.nom || d.name || 'Document',
+          url: d.url || null,
+          created_at: d.uploaded_at || null,
+          uploade_par: 'membre',
+          source: 'profile',
+        }))
+      : [];
+
+    const allUploaded = [...tableDocs, ...legacyDocs];
+    const legalTypes = ['reglement_interieur', 'politique_confidentialite'];
+
+    const contractsFromSubs = (subsRes.error ? [] : (subsRes.data || [])).map((s) => ({
+      id: `sub-${s.id}`,
+      abonnement_id: s.id,
+      type_doc: 'contrat_abonnement',
+      nom: `Contrat ${s.type_abonnement || s.type || 'Abonnement'}${s.date_debut ? ` (${String(s.date_debut).slice(0, 10)})` : ''}`,
+      statut: s.statut,
+      date_debut: s.date_debut,
+      date_fin: s.date_fin,
+      montant: s.montant ?? s.prix ?? null,
+      source: 'abonnement',
+    }));
+
+    const uploadedContracts = allUploaded.filter((d) =>
+      ['contrat_abonnement', 'contrat', 'convention_formateur'].includes(d.type_doc)
+    );
+
+    const domiciliationDocs = allUploaded.filter((d) =>
+      ['attestation_domiciliation', 'domiciliation'].includes(d.type_doc)
+    );
+
+    let invoices = [];
+    if (!invoicesRes.error && Array.isArray(invoicesRes.data)) {
+      invoices = invoicesRes.data;
+    } else if (tenantRes?.data?.settings?.devis_factures && Array.isArray(tenantRes.data.settings.devis_factures)) {
+      invoices = tenantRes.data.settings.devis_factures.filter(
+        (df) => (df.user_id === userId || df.client_email === req.user.email) && ['facture', 'avoir'].includes(df.type)
+      );
+    }
+
+    const pieces = allUploaded.filter(
+      (d) =>
+        !legalTypes.includes(d.type_doc) &&
+        !['attestation_domiciliation', 'domiciliation', 'contrat_abonnement', 'contrat'].includes(d.type_doc)
+    );
+
+    res.json({
+      documents: tableDocs,
+      contracts: [...contractsFromSubs, ...uploadedContracts],
+      domiciliation: domiciliationDocs,
+      domiciliation_offer: tenantRes?.data?.settings?.domiciliation || null,
+      invoices,
+      pieces,
+      legal: {
+        reglement_interieur: tableDocs.some((d) => d.type_doc === 'reglement_interieur' && d.accepte),
+        politique_confidentialite: tableDocs.some((d) => d.type_doc === 'politique_confidentialite' && d.accepte),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/members/me/documents-k/:id — Supprimer une pièce déposée par le membre
+router.delete('/members/me/documents-k/:id', authenticate, async (req, res) => {
+  try {
+    const { error } = await supabaseAdmin
+      .from('documents_membres')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('user_id', req.user.id);
+    if (error) return res.status(400).json({ error: error.message });
+    res.json({ success: true, message: 'Document supprimé.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST /api/members/me/accept — Accepter règlement / politique
 router.post('/members/me/accept', authenticate, async (req, res) => {
   const { type_doc } = req.body;
@@ -1362,60 +1479,341 @@ router.post('/admin/members/:id/documents/send-signature', authenticate, require
 });
 
 // =========================================================================
-// MODULE L — RGPD
+// MODULE L — RGPD (RM-35 + File Admin Paramètres + Anonymisation RT-04)
 // =========================================================================
+
+async function collectMemberRgpdExport(userId, tenantId) {
+  const [
+    profileRes,
+    reservationsRes,
+    paiementsRes,
+    abonnementsRes,
+    inscriptionsRes,
+    docsRes,
+    demandesSupportRes,
+    rgpdReqRes,
+    facturesRes,
+  ] = await Promise.all([
+    supabaseAdmin.from('profiles').select('*').eq('id', userId).maybeSingle(),
+    supabaseAdmin.from('reservations').select('id, espace_id, date_debut, date_fin, statut, mode, montant_ht, montant_ttc, created_at, espaces(nom, type)').eq('user_id', userId),
+    supabaseAdmin.from('paiements').select('id, montant, mode, statut, numero_recu, date_paiement, created_at').eq('user_id', userId),
+    supabaseAdmin.from('abonnements').select('*').eq('user_id', userId),
+    supabaseAdmin.from('inscriptions_formations').select('id, formation_id, statut, statut_paiement, created_at').eq('user_id', userId),
+    supabaseAdmin.from('documents_membres').select('id, type_doc, nom, url, accepte, signe, created_at').eq('user_id', userId),
+    supabaseAdmin.from('demandes_support').select('id, type, sujet, description, statut, reponse_admin, created_at').eq('user_id', userId),
+    supabaseAdmin.from('rgpd_demandes').select('id, type_demande, statut, created_at, traite_at').eq('user_id', userId),
+    supabaseAdmin.from('devis_factures').select('id, numero, type, date_emission, montant_ht, montant_ttc, statut').eq('user_id', userId),
+  ]);
+
+  const cleanProfile = profileRes?.data ? sanitizeProfileForClient(profileRes.data, false) : null;
+  if (cleanProfile) {
+    cleanProfile.entreprise = cleanProfile.entreprise || cleanProfile.notifications?.entreprise || '';
+  }
+
+  return {
+    export_version: 'deskywork-rgpd-1.0',
+    export_date: new Date().toISOString(),
+    tenant_id: tenantId || cleanProfile?.tenant_id || null,
+    notice_rt04: 'Conformément à la réglementation comptable tunisienne (RT-04), les pièces comptables légales (reçus et factures) sont conservées même après anonymisation du compte.',
+    profil: cleanProfile,
+    reservations: reservationsRes.error ? [] : (reservationsRes.data || []),
+    abonnements: abonnementsRes.error ? [] : (abonnementsRes.data || []),
+    paiements: paiementsRes.error ? [] : (paiementsRes.data || []),
+    factures: facturesRes.error ? [] : (facturesRes.data || []),
+    formations: inscriptionsRes.error ? [] : (inscriptionsRes.data || []),
+    documents: docsRes.error ? [] : (docsRes.data || []),
+    demandes_support: demandesSupportRes.error ? [] : (demandesSupportRes.data || []),
+    demandes_rgpd: rgpdReqRes.error ? [] : (rgpdReqRes.data || []),
+  };
+}
+
+async function readRgpdFallback(tenantId) {
+  if (!tenantId) return [];
+  try {
+    const { data } = await supabaseAdmin.from('tenants').select('settings').eq('id', tenantId).maybeSingle();
+    return Array.isArray(data?.settings?.rgpd_demandes_fallback) ? data.settings.rgpd_demandes_fallback : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function writeRgpdFallback(tenantId, list) {
+  if (!tenantId) return;
+  try {
+    const { data } = await supabaseAdmin.from('tenants').select('settings').eq('id', tenantId).maybeSingle();
+    const cur = (data?.settings && typeof data.settings === 'object') ? data.settings : {};
+    await supabaseAdmin
+      .from('tenants')
+      .update({ settings: { ...cur, rgpd_demandes_fallback: list.slice(0, 300) }, updated_at: new Date().toISOString() })
+      .eq('id', tenantId);
+  } catch (_) {}
+}
+
+/**
+ * Exécute l'anonymisation RGPD conforme RT-04 :
+ * - Anonymise toutes les données personnelles identifiantes dans `profiles` (et `personnes`)
+ * - Désactive le compte Auth (best-effort)
+ * - Conserve INTACTES toutes les pièces comptables légales (`paiements`, `devis_factures`)
+ */
+async function executeRt04Anonymization(demande, actorProfile, actorUserId) {
+  const userId = demande.user_id;
+  const now = new Date().toISOString();
+  const shortId = String(userId || 'membre').replace(/-/g, '').slice(0, 8).toLowerCase();
+  const anonEmail = `anonyme-${shortId}@anonymized.deskywork.local`;
+
+  // 1. Comptabiliser les pièces comptables légales conservées intactes (RT-04)
+  const [payCountRes, invCountRes] = await Promise.all([
+    supabaseAdmin.from('paiements').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+    supabaseAdmin.from('devis_factures').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+  ]);
+  const preservedPayments = payCountRes.error ? 0 : (payCountRes.count || 0);
+  const preservedInvoices = invCountRes.error ? 0 : (invCountRes.count || 0);
+  const preservedAccountingCount = preservedPayments + preservedInvoices;
+
+  // 2. Anonymiser le profil personnel SANS toucher aux paiements/factures
+  const profilePatch = {
+    nom: 'Utilisateur anonymisé',
+    prenom: 'RGPD',
+    email: anonEmail,
+    telephone: null,
+    cin: null,
+    entreprise: null,
+    photo_url: null,
+    documents: [],
+    statut_compte: 'suspendu',
+    suppression_demandee: true,
+    suppression_at: now,
+    anonymized_at: now,
+    marketing_email: false,
+    marketing_sms: false,
+    notifications: {},
+    updated_at: now,
+  };
+
+  let remainingPatch = { ...profilePatch };
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const { error: updErr } = await supabaseAdmin
+      .from('profiles')
+      .update(remainingPatch)
+      .eq('id', userId);
+    if (!updErr) break;
+    const m = String(updErr.message || '').match(/Could not find the '([^']+)' column/i)
+      || String(updErr.message || '').match(/column "?([a-z0-9_]+)"? (?:of relation "[^"]+" )?does not exist/i);
+    if (m && m[1] in remainingPatch) {
+      delete remainingPatch[m[1]];
+    } else {
+      break;
+    }
+  }
+
+  // 3. Anonymiser également la fiche miroir `personnes` si elle existe
+  try {
+    await supabaseAdmin
+      .from('personnes')
+      .update({
+        nom: 'Utilisateur anonymisé',
+        prenom: 'RGPD',
+        email: anonEmail,
+        telephone: null,
+        cin: null,
+        archived_at: now,
+        updated_at: now,
+      })
+      .eq('profile_id', userId);
+  } catch (_) {}
+
+  // 4. Verrouiller le compte Supabase Auth (best-effort)
+  try {
+    await supabaseAdmin.auth.admin.updateUserById(userId, {
+      email: anonEmail,
+      ban_duration: '876000h',
+      user_metadata: { anonymized: true, anonymized_at: now },
+    });
+  } catch (_) {}
+
+  // 5. Journal d'activité
+  await logActivity(supabaseAdmin, {
+    tenantId: demande.tenant_id || actorProfile?.tenant_id || null,
+    actor: actorProfile,
+    action: 'anonymisation_rgpd',
+    entiteType: 'personne',
+    entiteId: userId,
+    details: `Anonymisation RGPD (RT-04) exécutée — ${preservedAccountingCount} pièce(s) comptable(s) légale(s) conservée(s) intacte(s).`,
+  }).catch(() => {});
+
+  return {
+    anonymized_at: now,
+    anonymized_by: actorUserId,
+    anonymized_email: anonEmail,
+    preserved_payments_count: preservedPayments,
+    preserved_invoices_count: preservedInvoices,
+    preserved_accounting_count: preservedAccountingCount,
+  };
+}
+
+// GET /api/rgpd/export?format=json|zip — Export direct des données personnelles (JSON ou ZIP)
+router.get('/rgpd/export', authenticate, async (req, res) => {
+  try {
+    const format = String(req.query.format || 'json').toLowerCase() === 'zip' ? 'zip' : 'json';
+    const tenantId = req.tenantId || req.profile?.tenant_id || null;
+    const exportData = await collectMemberRgpdExport(req.user.id, tenantId);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    // Journaliser l'export dans rgpd_demandes (best-effort)
+    try {
+      await supabaseAdmin.from('rgpd_demandes').insert({
+        tenant_id: tenantId,
+        user_id: req.user.id,
+        type_demande: 'export',
+        statut: 'traite',
+        traite_at: new Date().toISOString(),
+        details: `Export ${format.toUpperCase()} téléchargé par le membre`,
+      });
+    } catch (_) {}
+
+    if (format === 'zip') {
+      const jsonStr = JSON.stringify(exportData, null, 2);
+      const p = exportData.profil || {};
+      const summaryTxt = [
+        'DESKYWORK — EXPORT DE VOS DONNÉES PERSONNELLES (RGPD)',
+        `Date d'export : ${exportData.export_date}`,
+        '',
+        `Nom complet : ${[p.prenom, p.nom].filter(Boolean).join(' ') || '—'}`,
+        `E-mail : ${p.email || req.user.email || '—'}`,
+        `Téléphone : ${p.telephone || '—'}`,
+        `CIN : ${p.cin || '—'}`,
+        `Entreprise : ${p.entreprise || '—'}`,
+        '',
+        `Réservations : ${exportData.reservations.length}`,
+        `Abonnements : ${exportData.abonnements.length}`,
+        `Paiements / Reçus : ${exportData.paiements.length}`,
+        `Factures / Avoirs : ${exportData.factures.length}`,
+        `Formations : ${exportData.formations.length}`,
+        `Documents : ${exportData.documents.length}`,
+        `Demandes support : ${exportData.demandes_support.length}`,
+        '',
+        exportData.notice_rt04,
+      ].join('\r\n');
+
+      const accountingCsvRows = [
+        'type;reference;date;montant_dt;statut',
+        ...exportData.paiements.map((pay) => `recu;${pay.numero_recu || pay.id};${pay.date_paiement || pay.created_at || ''};${Number(pay.montant || 0).toFixed(3)};${pay.statut || ''}`),
+        ...exportData.factures.map((inv) => `${inv.type || 'facture'};${inv.numero || inv.id};${inv.date_emission || ''};${Number(inv.montant_ttc || 0).toFixed(3)};${inv.statut || ''}`),
+      ].join('\r\n');
+
+      const zipBuf = buildZipBuffer([
+        { filename: 'donnees-personnelles.json', content: Buffer.from(jsonStr, 'utf8') },
+        { filename: 'synthese-profil.txt', content: Buffer.from(summaryTxt, 'utf8') },
+        { filename: 'index-pieces-comptables.csv', content: Buffer.from(accountingCsvRows, 'utf8') },
+        { filename: 'README-RGPD.txt', content: Buffer.from(exportData.notice_rt04, 'utf8') },
+      ]);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="deskywork-donnees-personnelles-${dateStamp}.zip"`);
+      res.setHeader('Content-Length', zipBuf.length);
+      return res.send(zipBuf);
+    }
+
+    const jsonBuf = Buffer.from(JSON.stringify(exportData, null, 2), 'utf8');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="deskywork-donnees-personnelles-${dateStamp}.json"`);
+    res.setHeader('Content-Length', jsonBuf.length);
+    return res.send(jsonBuf);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // POST /api/rgpd/request — Soumettre une demande RGPD
 router.post('/rgpd/request', authenticate, async (req, res) => {
-  const { type_demande, details } = req.body;
+  const { type_demande, details, motif } = req.body;
   const validTypes = ['export', 'suppression', 'rectification', 'opposition_marketing', 'portabilite'];
   if (!type_demande || !validTypes.includes(type_demande)) {
     return res.status(400).json({ error: 'type_demande invalide.' });
   }
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from('rgpd_demandes')
-      .insert({
-        tenant_id: req.tenantId, user_id: req.user.id,
-        type_demande, details: details || null
-      })
-      .select().single();
+    const tenantId = req.tenantId || req.profile?.tenant_id || null;
+
+    // Si suppression, éviter les doublons en attente
+    if (type_demande === 'suppression') {
+      const { data: existingPending } = await supabaseAdmin
+        .from('rgpd_demandes')
+        .select('id, statut')
+        .eq('user_id', req.user.id)
+        .eq('type_demande', 'suppression')
+        .in('statut', ['en_attente', 'en_cours'])
+        .maybeSingle();
+      if (existingPending) {
+        return res.status(409).json({
+          error: 'Une demande de suppression de compte est déjà en cours de traitement.',
+          demande: existingPending,
+        });
+      }
+    }
+
+    const insertRow = {
+      tenant_id: tenantId,
+      user_id: req.user.id,
+      type_demande,
+      details: details || motif || null,
+      motif: motif || details || null,
+      statut: 'en_attente',
+    };
+
+    let { data, error } = await insertWithColumnFallback(supabaseAdmin, 'rgpd_demandes', insertRow);
+    if (error && isMissingSchemaError(error)) {
+      const list = await readRgpdFallback(tenantId);
+      data = {
+        id: crypto.randomUUID(),
+        ...insertRow,
+        created_at: new Date().toISOString(),
+      };
+      list.unshift(data);
+      await writeRgpdFallback(tenantId, list);
+      error = null;
+    }
 
     if (error) return res.status(400).json({ error: error.message });
 
-    // Si export immédiat — générer les données
+    // Si export immédiat — générer les données complètes
     if (type_demande === 'export') {
-      const [{ data: profile }, { data: reservations }, { data: paiements }, { data: abonnements }] = await Promise.all([
-        supabaseAdmin.from('profiles').select('*').eq('id', req.user.id).single(),
-        supabaseAdmin.from('reservations').select('*, espaces(nom)').eq('user_id', req.user.id),
-        supabaseAdmin.from('paiements').select('*').eq('user_id', req.user.id),
-        supabaseAdmin.from('abonnements').select('*').eq('user_id', req.user.id),
-      ]);
-
-      const exportData = {
-        export_date: new Date().toISOString(),
-        profil: profile,
-        reservations: reservations || [],
-        paiements: paiements || [],
-        abonnements: abonnements || [],
-      };
-
-      // Mettre à jour la demande avec le statut traité
+      const exportData = await collectMemberRgpdExport(req.user.id, tenantId);
       await supabaseAdmin.from('rgpd_demandes')
         .update({ statut: 'traite', traite_at: new Date().toISOString() })
-        .eq('id', data.id);
+        .eq('id', data.id)
+        .then(() => {}).catch(() => {});
 
       return res.json({
         demande: { ...data, statut: 'traite' },
         export_data: exportData,
-        message: 'Export généré. Téléchargez vos données.'
+        message: 'Export généré. Téléchargez vos données (JSON ou ZIP).',
       });
     }
 
+    // Notifier les administrateurs de l'établissement pour toute demande de suppression / RGPD
+    try {
+      let adminQ = supabaseAdmin.from('profiles').select('id').in('role', ['super_admin', 'admin']);
+      if (tenantId) adminQ = adminQ.eq('tenant_id', tenantId);
+      const { data: admins } = await adminQ;
+      const memberName = `${req.profile?.prenom || ''} ${req.profile?.nom || ''}`.trim() || req.user.email || 'Un membre';
+      for (const a of admins || []) {
+        const notif = {
+          user_id: a.id,
+          type: 'demande_rgpd',
+          canal: 'Dashboard',
+          message: `Nouvelle demande RGPD (${type_demande}) soumise par ${memberName}. [Lien: /admin/settings?tab=rgpd]`,
+        };
+        await supabaseAdmin.from('notifications').insert(notif).catch(() => {});
+        try { emitNotification(a.id, notif); } catch (_) {}
+      }
+    } catch (_) {}
+
     res.status(201).json({
       demande: data,
-      message: 'Demande enregistrée. L\'équipe traitera votre demande sous 48h.'
+      message: type_demande === 'suppression'
+        ? 'Votre demande de suppression de compte a été enregistrée. L\'administrateur procédera à l\'anonymisation de vos données personnelles (les pièces comptables légales sont conservées conformément à la loi — RT-04).'
+        : 'Demande enregistrée. L\'équipe traitera votre demande sous 48h.',
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1425,13 +1823,19 @@ router.post('/rgpd/request', authenticate, async (req, res) => {
 // GET /api/rgpd/my-requests — Mes demandes RGPD
 router.get('/rgpd/my-requests', authenticate, async (req, res) => {
   try {
+    const tenantId = req.tenantId || req.profile?.tenant_id || null;
     const { data, error } = await supabaseAdmin
       .from('rgpd_demandes')
       .select('*')
       .eq('user_id', req.user.id)
       .order('created_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
-    res.json({ demandes: data || [] });
+
+    if (!error) return res.json({ demandes: data || [] });
+    if (isMissingSchemaError(error)) {
+      const fb = await readRgpdFallback(tenantId);
+      return res.json({ demandes: fb.filter((d) => d.user_id === req.user.id) });
+    }
+    return res.status(500).json({ error: error.message });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1454,48 +1858,170 @@ router.patch('/members/me/marketing', authenticate, async (req, res) => {
   }
 });
 
-// GET /api/admin/rgpd — Liste des demandes RGPD (admin)
-router.get('/admin/rgpd', authenticate, requireRoles('super_admin', 'admin'), async (req, res) => {
+// GET /api/admin/rgpd — File "Demandes RGPD" dans Paramètres Admin
+router.get('/admin/rgpd', authenticate, requirePermission('parametres'), async (req, res) => {
   try {
+    let rows = [];
     let query = supabaseAdmin
       .from('rgpd_demandes')
-      .select('*, profiles!user_id(nom, prenom, email)')
+      .select('*, profiles!user_id(id, nom, prenom, email, telephone, statut_compte, anonymized_at)')
       .order('created_at', { ascending: false });
     query = applyTenantFilter(query, req);
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
-    res.json({ demandes: data || [] });
+    let { data, error } = await query;
+
+    if (error && /anonymized_at|relationship/i.test(error.message || '')) {
+      let fbQ = supabaseAdmin
+        .from('rgpd_demandes')
+        .select('*, profiles!user_id(id, nom, prenom, email, telephone, statut_compte)')
+        .order('created_at', { ascending: false });
+      fbQ = applyTenantFilter(fbQ, req);
+      const fbRes = await fbQ;
+      data = fbRes.data;
+      error = fbRes.error;
+    }
+
+    if (!error) {
+      rows = data || [];
+    } else if (isMissingSchemaError(error)) {
+      rows = await readRgpdFallback(req.tenantId);
+    } else {
+      return res.status(500).json({ error: error.message });
+    }
+
+    // Enrichir avec le nombre de pièces comptables légales à préserver (RT-04)
+    const enriched = await Promise.all(rows.map(async (d) => {
+      if (!d.user_id) return d;
+      const [payC, invC] = await Promise.all([
+        supabaseAdmin.from('paiements').select('id', { count: 'exact', head: true }).eq('user_id', d.user_id),
+        supabaseAdmin.from('devis_factures').select('id', { count: 'exact', head: true }).eq('user_id', d.user_id),
+      ]);
+      const accountingCount = (payC.error ? 0 : (payC.count || 0)) + (invC.error ? 0 : (invC.count || 0));
+      return {
+        ...d,
+        accounting_records_count: d.preserved_accounting_count || accountingCount,
+      };
+    }));
+
+    res.json({ demandes: enriched });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// PATCH /api/admin/rgpd/:id — Traiter une demande RGPD
-router.patch('/admin/rgpd/:id', authenticate, requireRoles('super_admin', 'admin'), async (req, res) => {
+// POST /api/admin/rgpd/:id/anonymize — Exécuter l'anonymisation RT-04 (conserve pièces comptables)
+router.post('/admin/rgpd/:id/anonymize', authenticate, requirePermission('parametres'), async (req, res) => {
+  try {
+    let demande = null;
+    let fromFallback = false;
+
+    const { data: row, error: fetchErr } = await supabaseAdmin
+      .from('rgpd_demandes')
+      .select('*')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (!fetchErr && row) {
+      demande = row;
+    } else if (isMissingSchemaError(fetchErr)) {
+      const fb = await readRgpdFallback(req.tenantId);
+      demande = fb.find((item) => item.id === req.params.id) || null;
+      fromFallback = true;
+    }
+
+    if (!demande) return res.status(404).json({ error: 'Demande RGPD introuvable.' });
+    if (req.profile?.role !== 'super_admin' && demande.tenant_id && req.tenantId && demande.tenant_id !== req.tenantId) {
+      return res.status(403).json({ error: 'Accès refusé pour cet établissement.' });
+    }
+
+    const anonResult = await executeRt04Anonymization(demande, req.profile, req.user.id);
+
+    const updatePayload = {
+      statut: 'traite',
+      traite_par: req.user.id,
+      traite_at: anonResult.anonymized_at,
+      anonymized_at: anonResult.anonymized_at,
+      anonymized_by: req.user.id,
+      preserved_accounting_count: anonResult.preserved_accounting_count,
+      details: req.body?.details || demande.details || `Anonymisation RT-04 effectuée (${anonResult.preserved_accounting_count} pièce(s) comptable(s) conservée(s))`,
+    };
+
+    let updatedDemande = { ...demande, ...updatePayload };
+    if (fromFallback) {
+      const fb = await readRgpdFallback(req.tenantId);
+      const nextList = fb.map((item) => (item.id === demande.id ? updatedDemande : item));
+      await writeRgpdFallback(req.tenantId, nextList);
+    } else {
+      let patch = { ...updatePayload };
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { data: upd, error: uErr } = await supabaseAdmin
+          .from('rgpd_demandes')
+          .update(patch)
+          .eq('id', demande.id)
+          .select()
+          .single();
+        if (!uErr && upd) {
+          updatedDemande = upd;
+          break;
+        }
+        const m = String(uErr?.message || '').match(/Could not find the '([^']+)' column/i)
+          || String(uErr?.message || '').match(/column "?([a-z0-9_]+)"? (?:of relation "[^"]+" )?does not exist/i);
+        if (m && m[1] in patch) delete patch[m[1]];
+        else break;
+      }
+    }
+
+    res.json({
+      demande: updatedDemande,
+      anonymized: true,
+      ...anonResult,
+      message: `Données personnelles anonymisées conformément à RT-04. ${anonResult.preserved_accounting_count} pièce(s) comptable(s) légale(s) conservée(s) intacte(s).`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PATCH /api/admin/rgpd/:id — Traiter ou refuser une demande RGPD
+router.patch('/admin/rgpd/:id', authenticate, requirePermission('parametres'), async (req, res) => {
   const { statut, details } = req.body;
   if (!statut) return res.status(400).json({ error: 'statut requis.' });
 
   try {
+    const { data: demande } = await supabaseAdmin
+      .from('rgpd_demandes').select('*').eq('id', req.params.id).maybeSingle();
+    if (!demande) return res.status(404).json({ error: 'Demande RGPD introuvable.' });
+
     const updates = {
-      statut, traite_par: req.user.id,
-      traite_at: new Date().toISOString()
+      statut,
+      traite_par: req.user.id,
+      traite_at: new Date().toISOString(),
     };
     if (details) updates.details = details;
 
-    const { data: demande } = await supabaseAdmin
-      .from('rgpd_demandes').select('*').eq('id', req.params.id).single();
-
-    // Si suppression demandée et approuvée
-    if (demande?.type_demande === 'suppression' && statut === 'traite') {
-      await supabaseAdmin.from('profiles').update({
-        suppression_demandee: true, suppression_at: new Date().toISOString()
-      }).eq('id', demande.user_id);
+    let anonResult = null;
+    if (demande.type_demande === 'suppression' && statut === 'traite') {
+      anonResult = await executeRt04Anonymization(demande, req.profile, req.user.id);
+      updates.anonymized_at = anonResult.anonymized_at;
+      updates.anonymized_by = req.user.id;
+      updates.preserved_accounting_count = anonResult.preserved_accounting_count;
     }
 
-    const { data, error } = await supabaseAdmin
-      .from('rgpd_demandes').update(updates).eq('id', req.params.id).select().single();
+    let patch = { ...updates };
+    let data = null;
+    let error = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const r = await supabaseAdmin.from('rgpd_demandes').update(patch).eq('id', req.params.id).select().single();
+      data = r.data;
+      error = r.error;
+      if (!error) break;
+      const m = String(error.message || '').match(/Could not find the '([^']+)' column/i)
+        || String(error.message || '').match(/column "?([a-z0-9_]+)"? (?:of relation "[^"]+" )?does not exist/i);
+      if (m && m[1] in patch) delete patch[m[1]];
+      else break;
+    }
+
     if (error) return res.status(400).json({ error: error.message });
-    res.json({ demande: data });
+    res.json({ demande: data, ...(anonResult ? { anonymized: true, ...anonResult } : {}) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
