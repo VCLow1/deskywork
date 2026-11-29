@@ -44,15 +44,13 @@ export default function AdminMarketplaceStats({ session, embedded = false }) {
   const conversion = Number(mpStats?.stats?.taux_conversion || 0);
   const clickRate = vues > 0 ? Math.min(100, Math.round((clics / vues) * 1000) / 10) : 0;
 
-  const isPartner = Boolean(
-    mpStats?.is_partner ||
-    tenant?.settings?.partenaire_officiel ||
-    tenant?.slug === 'nero-coworking' ||
-    tenant?.slug === 'thirty-three-space' ||
-    tenant?.id === 'a1111111-1111-4111-8111-111111111111' ||
-    tenant?.id === 'a3333333-3333-4333-8333-333333333333'
-  );
-  const isLocked = !isPartner && Boolean(mpStats?.locked);
+  const isLocked = Boolean(mpStats?.locked);
+  const entitlements = mpStats?.entitlements || null;
+  const activeBadgeLabel = entitlements?.plan_code === 'pro'
+    ? 'Pack Pro — Visibilité Recommandée'
+    : entitlements?.has_landing_addon || entitlements?.has_sponsoring_addon
+      ? 'Brique Visibilité active'
+      : 'Pack Pro · Visibilité Marketplace';
 
   const content = (
       <div className="space-y-6">
@@ -64,14 +62,14 @@ export default function AdminMarketplaceStats({ session, embedded = false }) {
                   Visibilité Marketplace
                 </h1>
               )}
-              {isPartner ? (
+              {!isLocked ? (
                 <span className="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 border border-emerald-500/30">
                   <span className="material-symbols-outlined" style={{ fontSize: 15 }}>verified</span>
-                  Partenaire Officiel — Pack Premium (90 DT/mois)
+                  {activeBadgeLabel}
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full bg-[#f95d00]/12 text-[#f95d00] text-xs font-bold uppercase tracking-wider">
-                  Pack Premium
+                  Pack Pro ou Brique Visibilité
                 </span>
               )}
             </div>
@@ -122,24 +120,25 @@ export default function AdminMarketplaceStats({ session, embedded = false }) {
                 </div>
                 <div>
                   <h2 className="font-sora font-bold text-lg text-[#100f0d]">
-                    Module Visibilité Marketplace réservé au Pack Premium
+                    Débloquez les statistiques Visibilité Marketplace
                   </h2>
                   <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
-                    Votre pack actuel (<strong className="capitalize">{mpStats.current_pack || 'essentiel'}</strong>) inclut la présence sur la Marketplace DeskyWork.
-                    Passez au pack <strong>Premium (220,000 DT/mois)</strong> pour débloquer l'analyse complète d'audience et de conversion.
+                    Votre offre actuelle (<strong>{mpStats?.pack_name || 'Essentiel'}</strong>) inclut votre fiche établissement publique.
+                    Passez au <strong>Pack Pro (149,000 DT HT/mois)</strong> ou activez une{' '}
+                    <strong>Brique Visibilité Landing Page (dès 70,000 DT HT / 10 jours)</strong> pour accéder à vos vues, clics et taux de conversion.
                   </p>
                 </div>
               </div>
               <Link
                 to="/admin/settings?tab=abonnement"
                 style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
-                className="px-5 py-2.5 rounded-xl text-sm font-bold hover:opacity-95 transition shrink-0"
+                className="px-5 py-2.5 rounded-xl text-sm font-bold hover:opacity-95 transition shrink-0 no-underline"
               >
-                Passer au pack Premium
+                Passer au Pack Pro ou activer une brique
               </Link>
             </div>
 
-            {/* Aperçu flouté LOT 2 */}
+            {/* Aperçu flouté VC LOW */}
             <div className="relative rounded-2xl border border-outline-variant/15 p-4 bg-surface-container-low/40 select-none">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 blur-[6px] pointer-events-none opacity-80">
                 {[
@@ -158,7 +157,7 @@ export default function AdminMarketplaceStats({ session, embedded = false }) {
                 ))}
               </div>
               <div className="mt-3 text-center text-xs font-semibold text-on-surface-variant">
-                Aperçu verrouillé — Activez le pack Premium pour consulter vos statistiques en direct.
+                Aperçu verrouillé — Passez au Pack Pro (149,000 DT HT/mois) ou activez une Brique Visibilité (dès 70,000 DT HT) pour consulter vos statistiques en direct.
               </div>
             </div>
           </div>

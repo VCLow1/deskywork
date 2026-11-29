@@ -4,49 +4,8 @@
 const { supabaseAdmin } = require('../config/supabase');
 const { auditLog } = require('../middleware/guards');
 const { sendEmailUniversal } = require('../utils/sendEmail');
-
-// CDC v3.0 — CONSTANTES PACKS SAAS POUR CONTRÔLE SERVEUR & LIMITES
-const SAAS_PACKS = {
-  essentiel: {
-    key: 'essentiel',
-    name: 'Essentiel',
-    prix: 90,
-    max_espaces: 10,
-    max_membres: 20,
-    max_staff: 1,
-    multi_sites: false,
-    export_excel: false,
-    export_pdf: true,
-    stats_marketplace: false,
-    features: ['10 ressources max', '20 membres actifs', '1 compte staff', 'Réservations & Planning', 'Check-in & minuteur temps réel', 'Reçus PDF'],
-  },
-  standard: {
-    key: 'standard',
-    name: 'Standard',
-    prix: 150,
-    max_espaces: 30,
-    max_membres: 100,
-    max_staff: 3,
-    multi_sites: false,
-    export_excel: true,
-    export_pdf: true,
-    stats_marketplace: false,
-    features: ['30 ressources max', '100 membres actifs', '3 comptes staff', 'Exports Excel & PDF', 'Codes promotionnels', 'Facturation & rapports avancés'],
-  },
-  premium: {
-    key: 'premium',
-    name: 'Premium',
-    prix: 220,
-    max_espaces: null,
-    max_membres: null,
-    max_staff: 10,
-    multi_sites: true,
-    export_excel: true,
-    export_pdf: true,
-    stats_marketplace: true,
-    features: ['Ressources & membres illimités', '10 comptes staff', 'Statistiques Marketplace détaillées', 'Support prioritaire dédié'],
-  },
-};
+const { SAAS_PACKS, normalizePlanCode } = require('../config/plans');
+const { syncTenantPlanAndAddons } = require('../models/tenantEntitlements');
 
 // ── Liste des validations en attente ─────────────────────────────────────────
 async function getPendingValidations(req, res) {
@@ -79,9 +38,9 @@ async function getPendingValidations(req, res) {
 
     const enrichedOrgs = (orgs || []).map((org) => {
       const t = tenantsMap[org.id] || {};
-      const rawPack = String(org.settings?.saas_pack || t.settings?.saas_pack || t.plan || 'standard').toLowerCase().trim();
-      const packKey = rawPack.includes('prem') ? 'premium' : (rawPack.includes('essen') ? 'essentiel' : 'standard');
-      const packCfg = SAAS_PACKS[packKey] || SAAS_PACKS.standard;
+      const rawPack = String(org.settings?.saas_pack || t.settings?.saas_pack || t.plan || 'pro').toLowerCase().trim();
+      const packKey = normalizePlanCode(rawPack);
+      const packCfg = SAAS_PACKS[packKey] || SAAS_PACKS.pro;
       const activite = org.settings?.activite || (org.type === 'centre_formation' ? 'formation' : 'coworking');
 
       return {
@@ -90,7 +49,7 @@ async function getPendingValidations(req, res) {
           key: packCfg.key,
           name: `Pack ${packCfg.name}`,
           prix_mensuel: packCfg.prix,
-          prix_label: `${Number(packCfg.prix).toFixed(3)} DT/mois HT`,
+          prix_label: packCfg.key === 'premium_custom' ? 'Sur devis / À la carte' : `${Number(packCfg.prix).toFixed(3)} DT/mois HT`,
           max_espaces: packCfg.max_espaces ? `${packCfg.max_espaces} ressources` : 'Ressources illimitées',
           max_membres: packCfg.max_membres ? `${packCfg.max_membres} membres` : 'Membres illimités',
           max_staff: `${packCfg.max_staff} compte${packCfg.max_staff > 1 ? 's' : ''} staff`,
@@ -125,10 +84,10 @@ async function getPendingValidations(req, res) {
       const reqs = Array.isArray(curSettings.upgrade_requests) ? curSettings.upgrade_requests : [];
       reqs.forEach((r) => {
         if (r.statut === 'en_attente') {
-          const curPackKey = String(curSettings.saas_pack || t.plan || 'essentiel').toLowerCase();
+          const curPackKey = normalizePlanCode(curSettings.saas_pack || t.plan || 'essentiel');
           const curCfg = SAAS_PACKS[curPackKey] || SAAS_PACKS.essentiel;
-          const tgtPackKey = String(r.target_pack || 'standard').toLowerCase();
-          const tgtCfg = SAAS_PACKS[tgtPackKey] || SAAS_PACKS.standard;
+          const tgtPackKey = normalizePlanCode(r.target_pack || 'pro');
+          const tgtCfg = SAAS_PACKS[tgtPackKey] || SAAS_PACKS.pro;
 
           pendingPackUpgrades.push({
             request_id: r.id,
@@ -136,10 +95,10 @@ async function getPendingValidations(req, res) {
             tenant_nom: t.nom,
             current_pack_key: curCfg.key,
             current_pack_name: curCfg.name,
-            current_prix_label: `${Number(curCfg.prix).toFixed(3)} DT`,
+            current_prix_label: curCfg.key === 'premium_custom' ? 'Sur devis' : `${Number(curCfg.prix).toFixed(3)} DT`,
             target_pack_key: tgtCfg.key,
             target_pack_name: tgtCfg.name,
-            target_prix_label: `${Number(tgtCfg.prix).toFixed(3)} DT/mois HT`,
+            target_prix_label: tgtCfg.key === 'premium_custom' ? 'Sur devis / À la carte' : `${Number(tgtCfg.prix).toFixed(3)} DT/mois HT`,
             target_limits: `${tgtCfg.max_espaces ? tgtCfg.max_espaces + ' ressources' : 'Ressources illimitées'} · ${tgtCfg.max_membres ? tgtCfg.max_membres + ' membres' : 'Membres illimités'} · ${tgtCfg.max_staff} staff`,
             note: r.note || '',
             requested_by: r.requested_by,
@@ -374,13 +333,26 @@ async function validatePackUpgrade(req, res) {
     }
 
     const reqItem = reqs[targetReqIdx];
-    const targetPackKey = String(reqItem.target_pack || 'standard').toLowerCase();
-    const targetPack = SAAS_PACKS[targetPackKey] || SAAS_PACKS.standard;
+    const targetPackKey = normalizePlanCode(reqItem.target_pack || 'pro');
+    const targetPack = SAAS_PACKS[targetPackKey] || SAAS_PACKS.pro;
 
     if (action === 'approve') {
-      // CDC §4.5 : Montée immédiate ; descente en conservant les données existantes en lecture
+      // Synchronise le plan + droits via tenantEntitlements (tables s28 + settings)
+      await syncTenantPlanAndAddons(
+        supabaseAdmin,
+        tenantId,
+        {
+          plan_code: targetPack.key,
+          subscription_status: 'active',
+          billing_cycle: reqItem.billing_cycle || (targetPack.key === 'premium_custom' ? 'custom' : 'monthly'),
+          notes: notes || null,
+        },
+        adminId
+      );
+
+      const { data: refreshedTenant } = await supabaseAdmin.from('tenants').select('settings').eq('id', tenantId).maybeSingle();
       const nextSettings = {
-        ...curSettings,
+        ...(refreshedTenant?.settings || curSettings),
         saas_pack: targetPack.key,
         upgrade_requests: reqs.map((r, i) => i === targetReqIdx ? {
           ...r,
@@ -393,15 +365,7 @@ async function validatePackUpgrade(req, res) {
 
       await supabaseAdmin
         .from('tenants')
-        .update({
-          plan: targetPack.key,
-          tier: targetPack.key === 'premium' ? 'A' : (targetPack.key === 'standard' ? 'B' : 'C'),
-          montant_mensuel: targetPack.prix,
-          limite_membres: targetPack.max_membres || 999999,
-          limite_espaces: targetPack.max_espaces || 999999,
-          settings: nextSettings,
-          updated_at: new Date().toISOString(),
-        })
+        .update({ settings: nextSettings, updated_at: new Date().toISOString() })
         .eq('id', tenantId);
 
       // Sync organization settings

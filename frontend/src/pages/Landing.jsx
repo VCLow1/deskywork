@@ -9,6 +9,9 @@ import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
 import { SPACE_TYPES, SPACE_TYPE_LABELS, EQUIPMENTS } from '../constants/spaceTypes';
 import { SAAS_PACKS } from '../constants/saasPacks';
+import { PLANS } from '../config/plans';
+import Money from '../components/common/Money';
+import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
 import { formatDT, formatDateTunis, formatTimeTunis } from '../utils/format';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
 const partnerThirtyThree = PARTNER_THIRTY_THREE_BASE64;
@@ -120,7 +123,7 @@ function FeatureCard({ icon, title, desc, dark }) {
 }
 
 /* ─── Pricing Card ─── */
-function PricingCard({ badge, title, price, period, desc, features, highlighted, cta, ctaTo, dark }) {
+function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceLabel, period, desc, features, highlighted, cta, ctaTo, onCtaClick, dark }) {
   const [hov, setHov] = useState(false);
   const EC = getThemeColors(dark);
   return (
@@ -133,11 +136,13 @@ function PricingCard({ badge, title, price, period, desc, features, highlighted,
           borderRadius: 24,
           padding: '2rem',
           height: '100%',
-          border: highlighted ? `1.5px solid ${dark ? 'rgba(249,93,0,0.4)' : 'transparent'}` : `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
+          display: 'flex',
+          flexDirection: 'column',
+          border: highlighted ? `2px solid ${EC.cobalt}` : `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
           boxShadow: hov
             ? '0 16px 48px rgba(249,93,0,.2)'
             : highlighted
-              ? (dark ? '0 8px 32px rgba(249,93,0,.25)' : '0 8px 32px rgba(0,13,35,.18)')
+              ? (dark ? '0 8px 32px rgba(249,93,0,.25)' : '0 12px 36px rgba(249,93,0,.18)')
               : (dark ? '0 2px 10px rgba(0,0,0,.3)' : '0 2px 8px rgba(0,13,35,.04)'),
           transition: 'all .3s ease',
           transform: hov ? 'translateY(-4px)' : 'none',
@@ -151,45 +156,91 @@ function PricingCard({ badge, title, price, period, desc, features, highlighted,
             borderRadius: '50%', transform: 'translate(30%,-30%)', pointerEvents: 'none',
           }} />
         )}
-        {badge && (
-          <span style={{
-            display: 'inline-block', marginBottom: '1rem',
-            backgroundColor: highlighted ? EC.cobalt : EC.cobaltLight,
-            color: highlighted ? '#ffffff' : (dark ? '#ff8a3d' : '#100f0d'),
-            fontSize: '.7rem', fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase',
-            padding: '5px 14px', borderRadius: 100,
-          }}>{badge}</span>
-        )}
-        <h4 style={{ fontFamily: 'Sora,sans-serif', fontWeight: 700, color: highlighted ? '#fbffff' : EC.navy, marginBottom: '.4rem' }}>{title}</h4>
-        <p style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.875rem', marginBottom: '1.5rem' }}>{desc}</p>
-        <div style={{ marginBottom: '1.5rem' }}>
-          <span style={{ fontSize: '2.6rem', fontWeight: 800, fontFamily: 'Sora,sans-serif', color: highlighted ? '#fbffff' : EC.navy }}>
-            {String(price || '').replace(/\s*DT\s*/gi, '').trim()} DT
-          </span>
-          {period && (
-            <span style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.875rem', marginLeft: 6 }}>
-              {String(period).replace(/\s*DT\s*/gi, '').trim()}
-            </span>
+        <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+          {badge && (
+            <span style={{
+              display: 'inline-block',
+              backgroundColor: highlighted ? EC.cobalt : EC.cobaltLight,
+              color: highlighted ? '#ffffff' : (dark ? '#ff8a3d' : '#100f0d'),
+              fontSize: '.72rem', fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase',
+              padding: '5px 12px', borderRadius: 100,
+            }}>{badge}</span>
+          )}
+          {trialBadge && (
+            <span style={{
+              display: 'inline-block',
+              backgroundColor: highlighted ? 'rgba(47,190,143,0.18)' : 'rgba(47,190,143,0.12)',
+              color: highlighted ? '#6ee7b7' : '#047857',
+              fontSize: '.72rem', fontWeight: 700,
+              padding: '5px 10px', borderRadius: 100,
+            }}>{trialBadge}</span>
           )}
         </div>
-        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.75rem 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <h4 style={{ fontFamily: 'Sora,sans-serif', fontWeight: 700, color: highlighted ? '#fbffff' : EC.navy, marginBottom: '.4rem' }}>{title}</h4>
+        <p style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.875rem', marginBottom: '1.25rem' }}>{desc}</p>
+        <div style={{ marginBottom: '1.25rem' }}>
+          {customPriceLabel ? (
+            <div>
+              <span style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'Sora,sans-serif', color: highlighted ? '#fbffff' : EC.navy }}>
+                {customPriceLabel}
+              </span>
+              <div style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.78rem', marginTop: 4 }}>
+                Briques dès 70,000 DT HT · Remise groupée -10% à -15%
+              </div>
+            </div>
+          ) : (
+            <div>
+              <span style={{ fontSize: '2.1rem', fontWeight: 800, fontFamily: 'Sora,sans-serif', color: highlighted ? '#fbffff' : EC.navy }}>
+                <Money amount={priceHt} showTaxType="HT" />
+              </span>
+              {period && (
+                <span style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.85rem', marginLeft: 6 }}>
+                  {period}
+                </span>
+              )}
+              {priceTtc > 0 && (
+                <div style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.76rem', marginTop: 4 }}>
+                  soit <Money amount={priceTtc} showTaxType="TTC" /> (TVA 19%) · 0 DT installation
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.75rem 0', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
           {features.map((f, i) => (
             <li key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <span className="material-symbols-outlined" style={{ color: highlighted ? EC.cobaltDim : EC.cobalt, fontSize: 18, marginTop: 2, flexShrink: 0 }}>check_circle</span>
-              <span style={{ color: highlighted ? '#cfcac3' : (dark ? '#e6e4df' : EC.muted), fontSize: '.875rem' }}>{f}</span>
+              <span style={{ color: highlighted ? '#cfcac3' : (dark ? '#e6e4df' : EC.muted), fontSize: '.86rem' }}>{f}</span>
             </li>
           ))}
         </ul>
-        <Link to={ctaTo} style={{
-          display: 'block', textAlign: 'center', textDecoration: 'none', fontWeight: 700, fontSize: '.9rem',
-          backgroundColor: highlighted ? EC.cobalt : 'transparent',
-          color: highlighted ? '#ffffff' : EC.cobalt,
-          border: highlighted ? 'none' : `2px solid ${EC.cobalt}`,
-          borderRadius: 12, padding: '12px 0',
-          transition: 'all .25s',
-        }}>
-          {cta}
-        </Link>
+        {onCtaClick ? (
+          <button
+            type="button"
+            onClick={onCtaClick}
+            style={{
+              display: 'block', width: '100%', textAlign: 'center', fontWeight: 700, fontSize: '.9rem',
+              backgroundColor: highlighted ? EC.cobalt : '#100f0d',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 12, padding: '12px 0', cursor: 'pointer',
+              transition: 'all .25s',
+            }}
+          >
+            {cta}
+          </button>
+        ) : (
+          <Link to={ctaTo} style={{
+            display: 'block', textAlign: 'center', textDecoration: 'none', fontWeight: 700, fontSize: '.9rem',
+            backgroundColor: highlighted ? EC.cobalt : 'transparent',
+            color: highlighted ? '#ffffff' : EC.cobalt,
+            border: highlighted ? 'none' : `2px solid ${EC.cobalt}`,
+            borderRadius: 12, padding: '12px 0',
+            transition: 'all .25s',
+          }}>
+            {cta}
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -382,6 +433,8 @@ const STATIC_FALLBACK_TENANTS = [
     cover_url: 'https://images.unsplash.com/photo-1527192491265-7e15c55b1ed2?auto=format&fit=crop&w=1600&q=80',
     logo_url: partnerThirtyThree,
     is_featured: true,
+    featured_badge: 'Recommandé',
+    plan_code: 'pro',
     space_count: 6,
     member_count: 54,
     has_promo: true,
@@ -396,6 +449,8 @@ const STATIC_FALLBACK_TENANTS = [
     cover_url: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1600&q=80',
     logo_url: partnerNero,
     is_featured: true,
+    featured_badge: 'Recommandé',
+    plan_code: 'pro',
     space_count: 8,
     member_count: 68,
     has_promo: true,
@@ -639,31 +694,44 @@ export default function Landing({ session }) {
     )
   ).sort();
 
-  const filteredEspaces = publicEspaces.filter((esp) => {
-    const villeEsp = esp.tenants?.ville || '';
-    const nomEsp = esp.nom || '';
-    const tenantNom = esp.tenants?.nom || '';
+  const featuredTenantIdSet = useMemo(
+    () => new Set((tenants || []).filter((t) => t.is_featured).map((t) => t.id)),
+    [tenants]
+  );
 
-    if (searchKeyword && !(`${nomEsp} ${tenantNom} ${villeEsp}`).toLowerCase().includes(searchKeyword.toLowerCase())) return false;
-    if (searchVille && !villeEsp.toLowerCase().includes(searchVille.toLowerCase())) return false;
-    if (searchType && esp.type !== searchType) return false;
-    if (searchCapacite && Number(esp.capacite || 1) < Number(searchCapacite)) return false;
-    if (searchBudgetMax && Number(esp.tarif_horaire || 0) > Number(searchBudgetMax)) return false;
-    if (searchPartnerOnly) {
-      const isOfficial = /nero|thirty\s*three/i.test(tenantNom);
-      if (!isOfficial) return false;
-    }
-    if (searchEquipements.length > 0) {
-      const espEq = Array.isArray(esp.equipements)
-        ? esp.equipements.map((x) => String(x).toLowerCase())
-        : [];
-      const hasAll = searchEquipements.every((wanted) =>
-        espEq.some((have) => have.includes(wanted.toLowerCase()))
-      );
-      if (!hasAll) return false;
-    }
-    return true;
-  });
+  const filteredEspaces = publicEspaces
+    .filter((esp) => {
+      const villeEsp = esp.tenants?.ville || '';
+      const nomEsp = esp.nom || '';
+      const tenantNom = esp.tenants?.nom || '';
+
+      if (searchKeyword && !(`${nomEsp} ${tenantNom} ${villeEsp}`).toLowerCase().includes(searchKeyword.toLowerCase())) return false;
+      if (searchVille && !villeEsp.toLowerCase().includes(searchVille.toLowerCase())) return false;
+      if (searchType && esp.type !== searchType) return false;
+      if (searchCapacite && Number(esp.capacite || 1) < Number(searchCapacite)) return false;
+      if (searchBudgetMax && Number(esp.tarif_horaire || 0) > Number(searchBudgetMax)) return false;
+      if (searchPartnerOnly) {
+        const isOfficial = /nero|thirty\s*three/i.test(tenantNom) || featuredTenantIdSet.has(esp.tenant_id);
+        if (!isOfficial) return false;
+      }
+      if (searchEquipements.length > 0) {
+        const espEq = Array.isArray(esp.equipements)
+          ? esp.equipements.map((x) => String(x).toLowerCase())
+          : [];
+        const hasAll = searchEquipements.every((wanted) =>
+          espEq.some((have) => have.includes(wanted.toLowerCase()))
+        );
+        if (!hasAll) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      // Priorité algorithmique : établissements Pro / brique Landing Page en tête avant Essentiel
+      const aFeat = featuredTenantIdSet.has(a.tenant_id) ? 1 : 0;
+      const bFeat = featuredTenantIdSet.has(b.tenant_id) ? 1 : 0;
+      if (bFeat !== aFeat) return bFeat - aFeat;
+      return String(a.nom || '').localeCompare(String(b.nom || ''), 'fr');
+    });
 
   const filteredPublicFormations = useMemo(() => {
     return publicFormations.filter((f) => {
@@ -712,18 +780,17 @@ export default function Landing({ session }) {
 
   const goSlide = (dir) => setSlide((s) => (s + dir + HERO_SLIDES.length) % HERO_SLIDES.length);
 
-  /* Rotation équitable des établissements mis en avant (pack Premium) à chaque chargement de page */
-  const rotatedTenants = useMemo(() => {
+  const [pricingCycle, setPricingCycle] = useState('monthly'); // 'monthly' | 'quarterly'
+
+  /* Section « À la une / Recommandés » : UNIQUEMENT Pack Pro actif OU Brique Landing Page active (`featured_until > now()`) */
+  const featuredTenants = useMemo(() => {
     if (!tenants || tenants.length === 0) return [];
-    const realTenants = tenants.filter((t) => t.statut !== 'inactif');
-    const featured = realTenants.filter((t) => t.is_featured);
-    const others = realTenants.filter((t) => !t.is_featured);
-    if (featured.length > 1) {
-      const offset = Math.floor(Math.random() * featured.length);
-      const shuffledFeatured = [...featured.slice(offset), ...featured.slice(0, offset)];
-      return [...shuffledFeatured, ...others];
+    const realFeatured = tenants.filter((t) => t.statut !== 'inactif' && t.is_featured === true);
+    if (realFeatured.length > 1) {
+      const offset = Math.floor(Math.random() * realFeatured.length);
+      return [...realFeatured.slice(offset), ...realFeatured.slice(0, offset)];
     }
-    return realTenants;
+    return realFeatured;
   }, [tenants]);
 
   /* CDC v3.0 — 6 Atouts réels DeskyWork SaaS & Marketplace */
@@ -736,59 +803,49 @@ export default function Landing({ session }) {
     { icon: 'public', title: t('landing.adv6Title'), desc: t('landing.adv6Desc') },
   ];
 
-  /* CDC v3.0 — 3 Packs SaaS B2B officiels pour les établissements */
+  /* Grille Tarifaire Officielle DESKYWORK - VC LOW (source unique config/plans.js) */
+  const isQuarterlyPricing = pricingCycle === 'quarterly';
   const plans = [
     {
-      badge: null,
-      title: t('landing.packEssentielName'),
-      price: `${t('landing.packEssentielPrice')} DT`,
-      period: t('landing.perMonth'),
-      desc: t('landing.packEssentielDesc'),
-      features: [
-        t('landing.packEssentielF1'),
-        t('landing.packEssentielF2'),
-        t('landing.packEssentielF3'),
-        t('landing.packEssentielF4'),
-        t('landing.packEssentielF5'),
-      ],
-      cta: `${t('landing.choosePlan')} ${t('landing.packEssentielName')}`,
-      ctaTo: '/register?type=coworking&pack=essentiel',
+      badge: 'Gestion complète',
+      trialBadge: '1er mois gratuit',
+      title: PLANS.essentiel.name,
+      priceHt: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ht : PLANS.essentiel.prix_mensuel_ht,
+      priceTtc: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ttc : PLANS.essentiel.prix_mensuel_ttc,
+      period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
+      desc: PLANS.essentiel.subtitle,
+      features: PLANS.essentiel.features,
+      cta: 'Essayer Essentiel (1er mois gratuit)',
+      ctaTo: '/espaces-partenaires?pack=essentiel',
       highlighted: false,
     },
     {
-      badge: t('landing.mostPopular'),
-      title: t('landing.packStandardName'),
-      price: `${t('landing.packStandardPrice')} DT`,
-      period: t('landing.perMonth'),
-      desc: t('landing.packStandardDesc'),
-      features: [
-        t('landing.packStandardF1'),
-        t('landing.packStandardF2'),
-        t('landing.packStandardF3'),
-        t('landing.packStandardF4'),
-        t('landing.packStandardF5'),
-        t('landing.packStandardF6'),
-      ],
-      cta: `${t('landing.choosePlan')} ${t('landing.packStandardName')}`,
-      ctaTo: '/register?type=coworking&pack=standard',
+      badge: 'Recommandé',
+      trialBadge: '1er mois gratuit',
+      title: PLANS.pro.name,
+      priceHt: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ht : PLANS.pro.prix_mensuel_ht,
+      priceTtc: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ttc : PLANS.pro.prix_mensuel_ttc,
+      period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
+      desc: PLANS.pro.subtitle,
+      features: PLANS.pro.features,
+      cta: 'Choisir le Pack Pro (Recommandé)',
+      ctaTo: '/espaces-partenaires?pack=pro',
       highlighted: true,
     },
     {
-      badge: t('landing.featuredBadgeTag'),
-      title: t('landing.packPremiumName'),
-      price: `${t('landing.packPremiumPrice')} DT`,
-      period: t('landing.perMonth'),
-      desc: t('landing.packPremiumDesc'),
-      features: [
-        t('landing.packPremiumF1'),
-        t('landing.packPremiumF2'),
-        t('landing.packPremiumF3'),
-        t('landing.packPremiumF4'),
-        t('landing.packPremiumF5'),
-        t('landing.packPremiumF6'),
-      ],
-      cta: `${t('landing.choosePlan')} ${t('landing.packPremiumName')}`,
-      ctaTo: '/register?type=coworking&pack=premium',
+      badge: 'À la carte',
+      trialBadge: 'Grands espaces',
+      title: PLANS.premium_custom.name,
+      customPriceLabel: 'Sur devis',
+      period: '',
+      desc: PLANS.premium_custom.subtitle,
+      features: PLANS.premium_custom.features,
+      cta: 'Simuler mon pack sur mesure',
+      ctaTo: '#premium-simulator',
+      onCtaClick: () => {
+        const el = document.getElementById('premium-simulator');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
       highlighted: false,
     },
   ];
@@ -2549,13 +2606,15 @@ export default function Landing({ session }) {
               {t('landing.featuredSubtitle')}
             </p>
           </div>
-          {rotatedTenants.length === 0 ? (
+          {featuredTenants.length === 0 ? (
             <div className="text-center py-5">
-              <p style={{ color: '#cfcac3', fontSize: '1rem' }}>{t('landing.noEstablishments')}</p>
+              <p style={{ color: '#cfcac3', fontSize: '1rem' }}>
+                Aucun établissement mis en avant pour le moment. Utilisez la recherche ci-dessus pour explorer tous nos espaces partenaires.
+              </p>
             </div>
           ) : (
             <div className="row g-4">
-              {rotatedTenants.map((tenant) => (
+              {featuredTenants.map((tenant) => (
                 <div key={tenant.id} className="col-lg-4">
                   <div
                     className="space-card cursor-pointer group"
@@ -2584,19 +2643,21 @@ export default function Landing({ session }) {
                       />
                       <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(22,20,18,0.7) 100%)' }} />
 
-                      {/* Badge Pack Premium « Mis en avant » */}
+                      {/* Badge discret RM-01 : « Recommandé » (Pack Pro) ou « Sponsorisé » (Brique Landing Page) */}
                       {tenant.is_featured && (
                         <div style={{
                           position: 'absolute', top: 14, left: 14,
                           background: 'rgba(16,15,13,0.92)', color: '#ffb599',
                           border: '1px solid rgba(249,93,0,0.7)',
                           borderRadius: 10, padding: '5px 12px',
-                          fontSize: '.7rem', fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase',
+                          fontSize: '.72rem', fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase',
                           display: 'flex', alignItems: 'center', gap: 5, zIndex: 5,
                           boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
                         }}>
-                          <span className="material-symbols-outlined" style={{ fontSize: 15, color: '#f95d00' }}>workspace_premium</span>
-                          {t('landing.featuredBadgeTag')}
+                          <span className="material-symbols-outlined" style={{ fontSize: 15, color: '#f95d00' }}>
+                            {tenant.featured_badge === 'Sponsorisé' ? 'campaign' : 'workspace_premium'}
+                          </span>
+                          {tenant.featured_badge || 'Recommandé'}
                         </div>
                       )}
 
@@ -2746,22 +2807,62 @@ export default function Landing({ session }) {
       </section>
 
       {/* ══════════════════════════════════════════════════════════════════════
-          SECTION 4 — TARIFS & ABONNEMENTS (#tarifs / #pricing)
+          SECTION 4 — TARIFS & OFFRES PARTENAIRES (#tarifs / #pricing)
       ══════════════════════════════════════════════════════════════════════ */}
       <section id="tarifs" className="py-5" style={{ backgroundColor: EC.bgLow, transition: 'background .3s ease' }}>
         <span id="pricing" style={{ position: 'absolute', top: 0 }} />
         <div className="container py-4">
-          <div className="text-center mb-5">
-            <span className="sec-badge">{t('landing.pricingBadge')}</span>
+          <div className="text-center mb-4">
+            <span className="sec-badge">Tarifs &amp; Offres Partenaires · VC LOW</span>
             <h2 className="sora fw-bold mb-3" style={{ color: EC.navy, fontSize: 'clamp(1.8rem,3vw,2.4rem)' }}>
-              {t('landing.pricingTitle')}
+              Des offres transparentes, sans engagement et 0 DT d&apos;installation
             </h2>
-            <p style={{ color: EC.muted, maxWidth: 580, margin: '0 auto', lineHeight: 1.8 }}>
-              {t('landing.pricingSubtitle')}
+            <p style={{ color: EC.muted, maxWidth: 640, margin: '0 auto 1.25rem', lineHeight: 1.75 }}>
+              1er mois d&apos;essai gratuit sur les packs Essentiel &amp; Pro. Prix affichés en HT (TVA 19% en Tunisie).
             </p>
+            <div className="d-inline-flex p-1 rounded-pill" style={{ background: dark ? '#242220' : '#ffffff', border: `1px solid ${EC.outline}` }}>
+              <button
+                type="button"
+                onClick={() => setPricingCycle('monthly')}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '8px 18px',
+                  fontSize: '.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor: pricingCycle === 'monthly' ? '#f95d00' : 'transparent',
+                  color: pricingCycle === 'monthly' ? '#ffffff' : EC.muted,
+                }}
+              >
+                Mensuel
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingCycle('quarterly')}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '8px 18px',
+                  fontSize: '.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor: pricingCycle === 'quarterly' ? '#f95d00' : 'transparent',
+                  color: pricingCycle === 'quarterly' ? '#ffffff' : EC.muted,
+                }}
+              >
+                Trimestriel (Tarif préférentiel)
+              </button>
+            </div>
           </div>
+
           <div className="row g-4 align-items-stretch">
             {plans.map((p, i) => <PricingCard key={i} {...p} dark={dark} />)}
+          </div>
+
+          {/* Simulateur interactif Pack Premium Sur Devis / À la Carte */}
+          <div id="premium-simulator" className="mt-5 pt-3" style={{ scrollMarginTop: 96 }}>
+            <PremiumQuoteSimulator mode="public" />
           </div>
         </div>
       </section>

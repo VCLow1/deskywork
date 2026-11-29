@@ -4,13 +4,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import { guestApi } from '../services/api/guests';
 import { SAAS_PACKS } from '../constants/saasPacks';
-import { formatDT } from '../utils/format';
+import { normalizePlanCode } from '../config/plans';
+import Money from '../components/common/Money';
+import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
 
 export default function EspacesPartenairesPage({ session }) {
   const [searchParams] = useSearchParams();
-  const initialPack = ['essentiel', 'standard', 'premium'].includes(searchParams.get('pack'))
-    ? searchParams.get('pack')
-    : 'standard';
+  const rawPackParam = searchParams.get('pack');
+  const initialPack = rawPackParam ? normalizePlanCode(rawPackParam) : 'pro';
 
   const [form, setForm] = useState({
     nom_etablissement: '',
@@ -88,13 +89,26 @@ export default function EspacesPartenairesPage({ session }) {
                   )}
                 </div>
                 <p className="mt-1 font-sora text-xl font-extrabold text-[#f95d00]">
-                  {formatDT(pack.price)} <span className="text-xs font-medium text-slate-500">HT / mois</span>
+                  {pack.id === 'premium_custom' ? (
+                    <span>Sur devis / À la carte</span>
+                  ) : (
+                    <>
+                      <Money amount={pack.price} showTaxType="HT" />{' '}
+                      <span className="text-xs font-medium text-slate-500">/ mois</span>
+                    </>
+                  )}
                 </p>
                 <p className="mt-1 text-xs text-slate-600">{pack.features.slice(0, 3).join(' · ')}</p>
               </button>
             );
           })}
         </div>
+
+        {form.pack_saas === 'premium_custom' && (
+          <div className="mb-8">
+            <PremiumQuoteSimulator mode="public" />
+          </div>
+        )}
 
         {success ? (
           <div className="rounded-3xl border border-emerald-200 bg-white p-8 text-center shadow-sm">

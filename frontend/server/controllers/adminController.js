@@ -5,10 +5,21 @@ const { applyTenantFilter } = require('../middleware/guards');
 const {
   SAAS_PACKS,
   PACK_LIST,
+  ADDONS,
   DEFAULT_TVA_PCT,
+  normalizePlanCode,
   resolveTenantPack,
   hasPackFeature,
-} = require('../config/deskyworkPacks');
+  calculateVcLowQuote,
+} = require('../config/plans');
+const {
+  resolveTenantEntitlements,
+  computeCommissionSummary,
+  createVcLowQuoteRecord,
+  listVcLowQuoteRecords,
+  getVcLowQuoteById,
+} = require('../models/tenantEntitlements');
+const { generateVcLowQuotePDF } = require('../utils/generateVcLowQuotePdf');
 const { roundMillime, computeTTC, computeHTFromTTC } = require('../models/pricingMath');
 const {
   logActivity,
@@ -71,16 +82,25 @@ async function getTenant(req, res) {
 
   if (error || !tenant) return res.status(404).json({ error: 'Coworking introuvable.' });
 
-  const { count: spaceCount } = await supabaseAdmin
-    .from('espaces')
-    .select('*', { count: 'exact', head: true })
-    .eq('tenant_id', req.tenantId);
+  const [{ count: spaceCount }, entitlements] = await Promise.all([
+    supabaseAdmin
+      .from('espaces')
+      .select('*', { count: 'exact', head: true })
+      .eq('tenant_id', req.tenantId),
+    resolveTenantEntitlements(supabaseAdmin, tenant),
+  ]);
+
+  const commission_summary = entitlements.booking_billing_model === 'commission_10'
+    ? await computeCommissionSummary(supabaseAdmin, req.tenantId)
+    : null;
 
   res.json({
     tenant,
+    entitlements,
+    commission_summary,
     space_count: spaceCount || 0,
     onboarding_completed: tenant.settings?.onboarding_completed === true,
-    module_formations_actif: tenant.settings?.module_formations_actif !== false,
+    module_formations_actif: entitlements.modules.formations && tenant.settings?.module_formations_actif !== false,
   });
 }
 
@@ -892,7 +912,7 @@ async function uploadPhoto(req, res) {
 // PACKS SAAS DESKYWORK — source centralisée ../config/deskyworkPacks.js
 // ══════════════════════════════════════════════════════════════════════════════
 
-function buildDeskyWorkInvoices(tenant, pack) {
+function buildDeskyWorkInvoices(tenant, pack, entitlements = null) {
   const saved = Array.isArray(tenant?.settings?.factures_deskywork) ? tenant.settings.factures_deskywork : [];
   if (saved.length > 0) return saved;
 
@@ -902,19 +922,38 @@ function buildDeskyWorkInvoices(tenant, pack) {
   const dueDate = tenant?.prochaine_echeance ? new Date(tenant.prochaine_echeance) : null;
   const lastPaid = tenant?.derniere_facture ? new Date(tenant.derniere_facture) : null;
 
-  let statut = 'Émise';
-  if (lastPaid && lastPaid.getFullYear() === yyyy && lastPaid.getMonth() === now.getMonth()) {
+  const isTrial = entitlements?.subscription_status === 'trial';
+  const billingCycle = entitlements?.billing_cycle || 'monthly';
+  const amountHt = isTrial
+    ? 0
+    : pack.key === 'premium_custom'
+      ? roundMillime((entitlements?.active_addons || []).reduce((s, a) => s + Number(a.fee_ht || 0), 0))
+      : billingCycle === 'quarterly'
+        ? Number(pack.prix_trimestriel_ht || pack.prix_ht || 0)
+        : Number(pack.prix_mensuel_ht || pack.prix_ht || 0);
+  const tvaAmt = roundMillime(amountHt * (DEFAULT_TVA_PCT / 100));
+  const amountTtc = roundMillime(amountHt + tvaAmt);
+
+  let statut = isTrial ? 'Essai gratuit (0 DT)' : 'Émise';
+  if (!isTrial && lastPaid && lastPaid.getFullYear() === yyyy && lastPaid.getMonth() === now.getMonth()) {
     statut = 'Payée';
-  } else if (dueDate && dueDate < now) {
+  } else if (!isTrial && dueDate && dueDate < now) {
     statut = 'En retard';
   }
 
   const currentInvoice = {
-    id: `DW-${yyyy}-${mm}`,
-    numero: `DW-${yyyy}-${mm}`,
+    id: `DW-FAC-${yyyy}-${mm}`,
+    numero: `DW-FAC-${yyyy}-${mm}`,
     periode: now.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
     pack: pack.name,
-    montant: pack.prix,
+    plan_code: pack.key,
+    billing_cycle: billingCycle,
+    montant: amountHt,
+    montant_ht: amountHt,
+    tva_pct: DEFAULT_TVA_PCT,
+    tva_amount: tvaAmt,
+    montant_ttc: amountTtc,
+    budget_media_ht: entitlements?.active_media_budget_ht || 0,
     statut,
     date_emission: new Date(yyyy, now.getMonth(), 1).toISOString(),
     date_echeance: dueDate ? dueDate.toISOString() : new Date(yyyy, now.getMonth(), 15).toISOString(),
@@ -1646,29 +1685,41 @@ async function deleteStaff(req, res) {
   }
 }
 
-// ── MON ABONNEMENT DESKYWORK ──────────────────────────────────────────────────
+// ── MON ABONNEMENT DESKYWORK — VC LOW ────────────────────────────────────────
 async function getSubscriptionOverview(req, res) {
   try {
     const tid = req.tenantId;
     const { data: tenant, error } = await supabaseAdmin.from('tenants').select('*').eq('id', tid).single();
     if (error || !tenant) return res.status(404).json({ error: 'Établissement introuvable.' });
 
-    const pack = resolveTenantPack(tenant);
-    const [{ count: espacesCount }, { count: membresCount }, { count: staffCount }] = await Promise.all([
+    const [entitlements, { count: espacesCount }, { count: membresCount }, { count: staffCount }, vcQuotes] = await Promise.all([
+      resolveTenantEntitlements(supabaseAdmin, tenant),
       supabaseAdmin.from('espaces').select('*', { count: 'exact', head: true }).eq('tenant_id', tid),
       supabaseAdmin.from('profiles').select('*', { count: 'exact', head: true }).eq('tenant_id', tid).in('role', ['member', 'guest']),
       supabaseAdmin.from('profiles').select('*', { count: 'exact', head: true }).eq('tenant_id', tid).eq('role', 'staff'),
+      listVcLowQuoteRecords(supabaseAdmin, { tenantId: tid }),
     ]);
 
-    const invoices = buildDeskyWorkInvoices(tenant, pack);
+    const pack = resolveTenantPack({ ...tenant, plan_code: entitlements.plan_code });
+    const commission_summary = entitlements.booking_billing_model === 'commission_10'
+      ? await computeCommissionSummary(supabaseAdmin, tid)
+      : null;
+
+    const invoices = buildDeskyWorkInvoices(tenant, pack, entitlements);
 
     res.json({
       pack,
-      all_packs: Object.values(SAAS_PACKS),
+      entitlements,
+      commission_summary,
+      all_packs: PACK_LIST,
+      addons_catalog: ADDONS,
+      quotes_invoices: vcQuotes || [],
       tenant: {
         id: tenant.id,
         nom: tenant.nom,
         statut: tenant.statut,
+        plan_code: entitlements.plan_code,
+        subscription_status: entitlements.subscription_status,
         derniere_facture: tenant.derniere_facture,
         prochaine_echeance: tenant.prochaine_echeance,
         upgrade_requests: tenant.settings?.upgrade_requests || [],
@@ -1687,18 +1738,61 @@ async function getSubscriptionOverview(req, res) {
 
 async function requestPackUpgrade(req, res) {
   try {
-    const { target_pack, note = '' } = req.body;
-    const normalized = String(target_pack || '').toLowerCase();
+    const {
+      target_pack,
+      billing_cycle = 'monthly',
+      note = '',
+      landing_enabled = false,
+      landing_days = 20,
+      sponsoring_enabled = false,
+      sponsoring_days = 20,
+      budget_media_ht = 0,
+      booking_enabled = false,
+      booking_model = 'fixed_49',
+    } = req.body;
+
+    const normalized = normalizePlanCode(target_pack);
     if (!SAAS_PACKS[normalized]) {
-      return res.status(400).json({ error: 'Pack cible invalide (essentiel, standard ou premium).' });
+      return res.status(400).json({ error: 'Offre cible invalide (essentiel, pro ou premium_custom).' });
     }
 
     const { data: tenant } = await supabaseAdmin.from('tenants').select('*').eq('id', req.tenantId).single();
+    if (!tenant) return res.status(404).json({ error: 'Établissement introuvable.' });
+
+    const { quote, calculation } = await createVcLowQuoteRecord(
+      supabaseAdmin,
+      {
+        tenant_id: tenant.id,
+        doc_type: 'devis',
+        statut: 'demande',
+        plan_code: normalized,
+        billing_cycle,
+        landing_enabled,
+        landing_days,
+        sponsoring_enabled,
+        sponsoring_days,
+        budget_media_ht,
+        booking_enabled,
+        booking_model,
+        client_nom: tenant.nom,
+        client_email: req.profile?.email || tenant.email,
+        client_telephone: tenant.telephone || req.profile?.telephone || '',
+        client_ville: tenant.ville || '',
+        notes: String(note || '').trim(),
+        source: 'admin_upgrade',
+      },
+      req.user?.id
+    );
+
     const curSettings = tenant?.settings || {};
     const reqEntry = {
-      id: `UPG-${Date.now()}`,
+      id: quote.numero || `UPG-${Date.now()}`,
+      quote_id: quote.id,
       target_pack: normalized,
       target_label: SAAS_PACKS[normalized].name,
+      billing_cycle: calculation.billing_cycle,
+      total_ttc: calculation.total_a_regler_ttc,
+      budget_media_ht: calculation.budget_media_ht,
       note: String(note || '').trim(),
       statut: 'en_attente',
       created_at: new Date().toISOString(),
@@ -1707,24 +1801,31 @@ async function requestPackUpgrade(req, res) {
 
     const nextSettings = {
       ...curSettings,
-      upgrade_requests: [reqEntry, ...(curSettings.upgrade_requests || [])].slice(0, 10),
+      upgrade_requests: [reqEntry, ...(curSettings.upgrade_requests || [])].slice(0, 15),
     };
     await supabaseAdmin.from('tenants').update({ settings: nextSettings, updated_at: new Date().toISOString() }).eq('id', req.tenantId);
 
     try {
       const { data: supers } = await supabaseAdmin.from('profiles').select('id').eq('role', 'super_admin');
+      const priceSummary = normalized === 'premium_custom'
+        ? `${Number(calculation.service_ttc || 0).toFixed(3)} DT TTC (honoraires) + ${Number(calculation.budget_media_ht || 0).toFixed(3)} DT média`
+        : `${Number(calculation.service_net_ht || 0).toFixed(3)} DT HT (${calculation.billing_cycle === 'quarterly' ? 'trimestriel' : 'mensuel'})`;
       for (const sa of supers || []) {
         await supabaseAdmin.from('notifications').insert({
           user_id: sa.id,
-          titre: `Demande changement de pack — ${tenant.nom}`,
-          message: `L'établissement "${tenant.nom}" souhaite passer au pack ${SAAS_PACKS[normalized].name} (${SAAS_PACKS[normalized].prix} DT/mois).`,
+          titre: `Demande d'offre ${SAAS_PACKS[normalized].name} — ${tenant.nom}`,
+          message: `L'établissement « ${tenant.nom} » demande le passage à ${SAAS_PACKS[normalized].name} (${priceSummary}). Devis ${quote.numero}.`,
           type: 'info',
           lu: false,
         });
       }
     } catch (_) {}
 
-    res.json({ request: reqEntry, message: `Demande de passage au pack ${SAAS_PACKS[normalized].name} envoyée à l'équipe DeskyWork.` });
+    res.json({
+      request: reqEntry,
+      quote,
+      message: `Demande ${quote.numero} (${SAAS_PACKS[normalized].name}) envoyée à l'équipe VC LOW / DeskyWork.`,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1732,58 +1833,65 @@ async function requestPackUpgrade(req, res) {
 
 async function downloadDeskyInvoicePdf(req, res) {
   try {
-    const PDFDocument = require('pdfkit');
     const { invoiceId } = req.params;
     const { data: tenant } = await supabaseAdmin.from('tenants').select('*').eq('id', req.tenantId).single();
     if (!tenant) return res.status(404).json({ error: 'Établissement introuvable.' });
 
-    const pack = resolveTenantPack(tenant);
-    const invoices = buildDeskyWorkInvoices(tenant, pack);
+    // 1. Vérifier s'il s'agit d'un devis ou d'une facture VC LOW enregistrée
+    const existingVcDoc = await getVcLowQuoteById(supabaseAdmin, invoiceId, req.tenantId);
+    if (existingVcDoc) {
+      const buf = await generateVcLowQuotePDF(existingVcDoc);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${existingVcDoc.numero || 'VC-LOW-Document'}.pdf"`);
+      return res.send(buf);
+    }
+
+    // 2. Sinon générer la facture d'abonnement VC LOW courante via le générateur officiel (HT + TVA 19% + TTC)
+    const entitlements = await resolveTenantEntitlements(supabaseAdmin, tenant);
+    const pack = resolveTenantPack({ ...tenant, plan_code: entitlements.plan_code });
+    const invoices = buildDeskyWorkInvoices(tenant, pack, entitlements);
     const inv = invoices.find((i) => i.id === invoiceId || i.numero === invoiceId) || invoices[0];
 
-    const doc = new PDFDocument({ size: 'A4', margin: 50 });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('end', () => {
-      const buf = Buffer.concat(chunks);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="Facture-${inv.numero}.pdf"`);
-      res.send(buf);
+    const calc = calculateVcLowQuote({
+      plan_code: entitlements.plan_code,
+      billing_cycle: entitlements.billing_cycle || 'monthly',
+      landing_enabled: entitlements.has_landing_addon,
+      sponsoring_enabled: entitlements.has_sponsoring_addon,
+      budget_media_ht: entitlements.active_media_budget_ht || 0,
+      booking_enabled: entitlements.has_booking_only,
+      booking_model: entitlements.booking_billing_model || 'fixed_49',
     });
 
-    doc.rect(0, 0, doc.page.width, 95).fill('#282522');
-    doc.fillColor('#f95d00').font('Helvetica-Bold').fontSize(22).text('DESKYWORK SaaS', 50, 28);
-    doc.fillColor('#ffffff').font('Helvetica').fontSize(9.5).text('Facturation Plateforme B2B · Tunisie', 50, 56);
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(11).text(`FACTURE ${inv.numero}`, 320, 34, { width: 220, align: 'right' });
-    doc.fillColor('#cbd5e1').font('Helvetica').fontSize(9).text(`Statut : ${inv.statut}`, 320, 52, { width: 220, align: 'right' });
+    const syntheticDoc = {
+      numero: inv.numero,
+      doc_type: 'facture',
+      statut: inv.statut === 'Payée' ? 'paye' : 'emis',
+      plan_code: entitlements.plan_code,
+      client_nom: tenant.nom,
+      client_ville: tenant.ville,
+      client_email: tenant.email,
+      client_telephone: tenant.telephone,
+      lignes: calc.lines,
+      service_subtotal_ht: inv.montant_ht ?? calc.service_subtotal_ht,
+      discount_pct: calc.discount_pct,
+      discount_amount_ht: calc.discount_amount_ht,
+      service_net_ht: inv.montant_ht ?? calc.service_net_ht,
+      tva_pct: DEFAULT_TVA_PCT,
+      tva_amount: inv.tva_amount ?? calc.tva_amount,
+      service_ttc: inv.montant_ttc ?? calc.service_ttc,
+      budget_media_ht: inv.budget_media_ht ?? calc.budget_media_ht,
+      total_a_regler_ttc: roundMillime((inv.montant_ttc ?? calc.service_ttc) + (inv.budget_media_ht ?? calc.budget_media_ht)),
+      auto_coupled_booking: entitlements.auto_coupled_booking,
+      created_at: inv.date_emission || new Date().toISOString(),
+      notes: entitlements.is_in_trial
+        ? "Période d'essai gratuit (1er mois offert — 0,000 DT HT)."
+        : `Période facturée : ${inv.periode || 'Mensuel'}.`,
+    };
 
-    doc.fillColor('#18181b').font('Helvetica-Bold').fontSize(11).text('ÉTABLISSEMENT CLIENT', 50, 125);
-    doc.font('Helvetica').fontSize(10).text(tenant.nom || '—', 50, 144);
-    doc.text(tenant.adresse ? `${tenant.adresse}, ${tenant.ville || ''}` : (tenant.ville || 'Tunisie'), 50, 160);
-    doc.text(tenant.email || '—', 50, 176);
-
-    doc.font('Helvetica-Bold').fontSize(11).text('DÉTAILS DE FACTURATION', 50, 220);
-    doc.rect(50, 240, 495, 26).fill('#282522');
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9.5);
-    doc.text('DESCRIPTION', 60, 249);
-    doc.text('PÉRIODE', 280, 249);
-    doc.text('MONTANT HT', 440, 249, { width: 95, align: 'right' });
-
-    doc.rect(50, 266, 495, 34).fill('#f7f4f0');
-    doc.fillColor('#18181b').font('Helvetica').fontSize(9.5);
-    doc.text(`Abonnement DeskyWork — Pack ${inv.pack || pack.name}`, 60, 278);
-    doc.text(inv.periode || 'Mensuel', 280, 278);
-    doc.font('Helvetica-Bold').text(`${Number(inv.montant || pack.prix).toFixed(3)} DT`, 440, 278, { width: 95, align: 'right' });
-
-    doc.rect(345, 320, 200, 36).fill('#f95d00');
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(11).text('TOTAL À RÉGLER', 355, 332);
-    doc.text(`${Number(inv.montant || pack.prix).toFixed(3)} DT`, 430, 332, { width: 105, align: 'right' });
-
-    doc.fillColor('#64748b').font('Helvetica').fontSize(8.5).text(
-      'Document émis par DeskyWork. Règlement par virement bancaire, chèque ou espèces auprès de votre gestionnaire DeskyWork.',
-      50, 400, { width: 495, align: 'center' }
-    );
-    doc.end();
+    const buf = await generateVcLowQuotePDF(syntheticDoc);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Facture-${inv.numero}.pdf"`);
+    res.send(buf);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1898,20 +2006,21 @@ async function createSupportTicket(req, res) {
   }
 }
 
-// ── GET /api/admin/marketplace-stats (Premium uniquement) ───────────────────
+// ── GET /api/admin/marketplace-stats (Pack Pro ou brique Landing/Sponsoring active) ──
 async function getMarketplaceStats(req, res) {
   try {
     const tid = req.tenantId;
     const { data: tenant } = await supabaseAdmin.from('tenants').select('*').eq('id', tid).single();
     if (!tenant) return res.status(404).json({ error: 'Établissement introuvable.' });
 
-    const pack = resolveTenantPack(tenant);
-    const locked = !pack.is_partner && pack.key !== 'premium';
+    const entitlements = await resolveTenantEntitlements(supabaseAdmin, tenant);
+    const pack = resolveTenantPack({ ...tenant, plan_code: entitlements.plan_code });
+    const locked = !entitlements.has_marketplace_analytics;
     const mp = tenant.settings?.marketplace_stats || {};
     const defaultVues = tenant.slug === 'nero-coworking' || tenant.id === 'a1111111-1111-4111-8111-111111111111' ? 142 : 118;
     const defaultClics = tenant.slug === 'nero-coworking' || tenant.id === 'a1111111-1111-4111-8111-111111111111' ? 38 : 29;
-    const vues = Number(mp.vues ?? (pack.is_partner ? defaultVues : 0));
-    const clics = Number(mp.clics ?? (pack.is_partner ? defaultClics : 0));
+    const vues = Number(mp.vues ?? (pack.is_partner || entitlements.has_marketplace_analytics ? defaultVues : 0));
+    const clics = Number(mp.clics ?? (pack.is_partner || entitlements.has_marketplace_analytics ? defaultClics : 0));
 
     const since = new Date(Date.now() - 30 * 86400000).toISOString();
     const { count: reservations30j } = await supabaseAdmin
@@ -1925,11 +2034,16 @@ async function getMarketplaceStats(req, res) {
 
     res.json({
       locked,
-      required_pack: 'premium',
-      current_pack: pack.key,
+      required_pack: 'pro',
+      current_pack: entitlements.plan_code,
       is_partner: pack.is_partner,
-      pack_name: pack.name,
-      prix_mensuel: pack.prix,
+      pack_name: entitlements.pack_name,
+      prix_mensuel: pack.prix_mensuel_ht,
+      entitlements,
+      upgrade_options: [
+        { code: 'pro', label: 'Pack Pro', prix_ht: 149, unit: 'DT HT / mois' },
+        { code: 'landing_featured', label: 'Brique Visibilité Landing Page', prix_ht: 70, unit: 'DT HT / 10 jours' },
+      ],
       stats: locked
         ? { vues: null, clics: null, reservations: null, taux_conversion: null }
         : {

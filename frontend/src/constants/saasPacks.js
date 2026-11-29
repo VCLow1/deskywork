@@ -1,35 +1,14 @@
-// constants/saasPacks.js — Packs SaaS B2B (CDC v3.0 D6)
-// Tarification de l'abonnement des ÉTABLISSEMENTS à DeskyWork (et non des membres aux espaces).
-// Montants en DT HT / mois — affichage via formatDT() (3 décimales).
+// constants/saasPacks.js — Proxy vers la source unique config/plans.js (VC LOW)
+import { PLAN_LIST } from '../config/plans';
 
-/** @type {{id:string,title:string,price:number,badge:string|null,highlighted:boolean,desc:string,features:string[]}[]} */
-export const SAAS_PACKS = [
-  {
-    id: 'essentiel',
-    title: 'Essentiel',
-    price: 90,
-    badge: null,
-    highlighted: false,
-    desc: 'Pour démarrer la gestion de votre établissement.',
-    features: ['10 ressources', '50 membres', '1 staff', 'Réservations & sessions de travail', 'Encaissement sur place & reçus PDF'],
-  },
-  {
-    id: 'standard',
-    title: 'Standard',
-    price: 150,
-    badge: null,
-    highlighted: false,
-    desc: 'Pour les établissements en croissance.',
-    features: ['30 ressources', '300 membres', '3 staffs', 'Tous types d’espaces', 'Réservations Guest (sans compte)'],
-  },
-  {
-    id: 'premium',
-    title: 'Premium',
-    price: 220,
-    badge: 'Sponsorisé',
-    highlighted: true,
-    desc: 'Visibilité maximale sur la marketplace.',
-    features: ['Ressources & membres illimités', '10 staffs', 'Badge « Sponsorisé »', 'Priorité algorithmique tournante sur la marketplace', 'Tous les avantages Standard'],
-  },
-];
-
+export const SAAS_PACKS = PLAN_LIST.map((p) => ({
+  id: p.key,
+  title: p.name,
+  price: p.prix_mensuel_ht,
+  quarterlyPrice: p.prix_trimestriel_ht,
+  badge: p.badge,
+  highlighted: p.highlighted,
+  trialDays: p.trial_days,
+  desc: p.tagline,
+  features: p.features || [],
+}));

@@ -1,5 +1,5 @@
-// services/api/superAdmin.js — Super Admin API (Tenants + Users + Audit + Supervision)
-import { apiFetch } from './_core';
+// services/api/superAdmin.js — Super Admin API (Tenants + Offres VC LOW + Devis/Factures + Users + Audit)
+import { apiFetch, API_URL, getAuthHeaders } from './_core';
 
 export const superAdminApi = {
   getStats: (params = {}) => {
@@ -22,10 +22,41 @@ export const superAdminApi = {
     apiFetch('/api/super-admin/tenants', { method: 'POST', body: JSON.stringify(data) }),
   updateTenant: (id, data) =>
     apiFetch(`/api/super-admin/tenants/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  updateTenantPlan: (id, data) =>
+    apiFetch(`/api/super-admin/tenants/${id}/plan`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteTenant: (id) =>
     apiFetch(`/api/super-admin/tenants/${id}`, { method: 'DELETE' }),
   onboardTenant: (id, data) =>
     apiFetch(`/api/super-admin/tenants/${id}/onboard`, { method: 'POST', body: JSON.stringify(data) }),
+
+  // Devis & Factures Éditeur VC LOW + Cron expirations
+  getVcLowQuotes: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiFetch(`/api/super-admin/vclow-quotes${qs ? `?${qs}` : ''}`, { noCache: true });
+  },
+  createVcLowQuote: (data) =>
+    apiFetch('/api/super-admin/vclow-quotes', { method: 'POST', body: JSON.stringify(data) }),
+  updateVcLowQuote: (id, data) =>
+    apiFetch(`/api/super-admin/vclow-quotes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  downloadVcLowQuotePdf: async (id, filename = 'VC-LOW-Document.pdf') => {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_URL}/api/super-admin/vclow-quotes/${encodeURIComponent(id)}/pdf`, { headers });
+    if (!res.ok) throw new Error('Impossible de télécharger le PDF VC LOW.');
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    a.remove();
+  },
+  runVcLowExpirations: (tenantId = null) =>
+    apiFetch('/api/super-admin/cron/vclow-expirations', {
+      method: 'POST',
+      body: JSON.stringify(tenantId ? { tenant_id: tenantId } : {}),
+    }),
 
   // Audit
   getAuditLogs: (params = {}) => {

@@ -8,13 +8,32 @@ const ctrl = require('../controllers/superAdminController');
 // Rapport intelligent (IA embarquée) — Super Admin
 router.get('/super-admin/report', authenticate, requireSuperAdmin, require('../controllers/reportController').getSuperAdminReport);
 
-// Tenants
+// Tenants & Offres VC LOW
 router.get('/super-admin/tenants', authenticate, requireSuperAdmin, ctrl.listTenants);
 router.get('/super-admin/tenants/:id', authenticate, requireSuperAdmin, ctrl.getTenant);
 router.post('/super-admin/tenants', authenticate, requireSuperAdmin, ctrl.createTenant);
 router.patch('/super-admin/tenants/:id', authenticate, requireSuperAdmin, ctrl.updateTenant);
+router.put('/super-admin/tenants/:id/plan', authenticate, requireSuperAdmin, ctrl.updateTenantPlan);
 router.delete('/super-admin/tenants/:id', authenticate, requireSuperAdmin, ctrl.deleteTenant);
 router.post('/super-admin/tenants/:id/onboard', authenticate, requireSuperAdmin, ctrl.onboardTenant);
+
+// Devis & Factures Éditeur VC LOW + Cron d'expirations
+router.get('/super-admin/vclow-quotes', authenticate, requireSuperAdmin, ctrl.listVcLowQuotes);
+router.post('/super-admin/vclow-quotes', authenticate, requireSuperAdmin, ctrl.createVcLowQuote);
+router.patch('/super-admin/vclow-quotes/:id', authenticate, requireSuperAdmin, ctrl.updateVcLowQuoteStatus);
+router.get('/super-admin/vclow-quotes/:id/pdf', authenticate, requireSuperAdmin, ctrl.downloadVcLowQuotePdf);
+router.post('/super-admin/cron/vclow-expirations', authenticate, requireSuperAdmin, ctrl.triggerVcLowExpirations);
+
+// Endpoint Cron Vercel quotidien (vérifie x-vercel-cron ou CRON_SECRET ou JWT super_admin)
+router.get('/cron/vclow-expirations', (req, res, next) => {
+  const isVercelCron = Boolean(req.headers['x-vercel-cron']);
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = String(req.headers.authorization || '');
+  if (isVercelCron || (cronSecret && authHeader === `Bearer ${cronSecret}`)) {
+    return ctrl.triggerVcLowExpirations(req, res);
+  }
+  return authenticate(req, res, () => requireSuperAdmin(req, res, () => ctrl.triggerVcLowExpirations(req, res)));
+});
 
 // Statistiques & Audit
 router.get('/super-admin/stats', authenticate, requireSuperAdmin, ctrl.getStats);

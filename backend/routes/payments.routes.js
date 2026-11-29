@@ -4,6 +4,7 @@ const router = express.Router();
 const { authenticate } = require('../middleware/authenticate');
 const { requireRoles } = require('../middleware/requireRoles');
 const { requirePermission } = require('../middleware/requirePermission');
+const { requireTenantModule } = require('../middleware/requireTenantModule');
 const ctrl = require('../controllers/paymentsController');
 
 // CDC v3.0 — D1 : paiement 100 % sur place en v1. Toutes les passerelles en ligne
@@ -23,20 +24,20 @@ router.get('/payments/:id/receipt', authenticate, ctrl.getPaymentReceipt);
 router.post('/payments/self', authenticate, ctrl.createPaymentSelf);
 router.get('/payments/member/:memberId', authenticate, ctrl.getMemberPayments);
 
-// Entité « Montant dû » & Encaissement sur place (CDC v3.0 Chantier 4.2)
+// Entité « Montant dû » & Encaissement sur place (CDC v3.0 Chantier 4.2) — Finance complète verrouillée 403 en mode Premium Sur Devis
 router.get('/montant-du/me', authenticate, ctrl.getMontantDu);
-router.get('/montant-du', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.getMontantDu);
-router.post('/montant-du', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.createMontantDu);
-router.get('/payments/unpaid/summary', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.getUnpaidSummary);
-router.post('/payments/:id/collect', authenticate, requirePermission('paiements_encaissement'), ctrl.collectPayment);
-router.post('/payments/:id/refund', authenticate, requirePermission('remboursements'), ctrl.refundPayment);
-router.post('/payments/:id/relance', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.sendPaymentReminder);
-router.post('/payments/:id/promesse', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.recordPaymentPromise);
+router.get('/montant-du', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.getMontantDu);
+router.post('/montant-du', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.createMontantDu);
+router.get('/payments/unpaid/summary', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.getUnpaidSummary);
+router.post('/payments/:id/collect', authenticate, requirePermission('paiements_encaissement'), requireTenantModule('finance'), ctrl.collectPayment);
+router.post('/payments/:id/refund', authenticate, requirePermission('remboursements'), requireTenantModule('finance'), ctrl.refundPayment);
+router.post('/payments/:id/relance', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.sendPaymentReminder);
+router.post('/payments/:id/promesse', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.recordPaymentPromise);
 
 // Routes paiement administration (Super Admin, Admin, Staff)
-router.post('/payments', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.createPayment);
-router.get('/payments', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.listPayments);
-router.get('/payments/pending', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.getPendingPayments);
-router.patch('/payments/:id', authenticate, requireRoles('super_admin', 'admin', 'staff'), ctrl.updatePayment);
+router.post('/payments', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.createPayment);
+router.get('/payments', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.listPayments);
+router.get('/payments/pending', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.getPendingPayments);
+router.patch('/payments/:id', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), ctrl.updatePayment);
 
 module.exports = router;

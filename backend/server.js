@@ -21,6 +21,7 @@ const { startPaymentRemindersCron } = require('./cron/paymentReminders');
 const { startReservationRemindersCron } = require('./cron/reservationReminders');
 const { startSubscriptionRemindersCron } = require('./cron/subscriptionReminders');
 const { startFormationRemindersCron } = require('./cron/formationReminders');
+const { startVcLowExpirationsCron } = require('./cron/vclowPlanExpirations');
 
 // ── Routes ────────────────────────────────────────────────────────────────
 const superAdminRoutes    = require('./routes/superAdmin.routes');
@@ -133,6 +134,7 @@ startPaymentRemindersCron(supabaseAdmin);
 startReservationRemindersCron(supabaseAdmin);
 startSubscriptionRemindersCron(supabaseAdmin);
 startFormationRemindersCron(supabaseAdmin);
+startVcLowExpirationsCron(supabaseAdmin);
 
 // ── Socket.io (Module B+ — Sessions temps réel) ───────────────────────────
 const server = http.createServer(app);

@@ -1,7 +1,17 @@
-// controllers/superAdminController.js — MODULE S6 : Super Admin (Tenants + Users)
+// controllers/superAdminController.js — MODULE S6 : Super Admin (Tenants, Offres VC LOW, Devis/Factures & Users)
 const { supabaseAdmin } = require('../config/supabase');
 const { auditLog } = require('../middleware/guards');
 const { getPeriodWindow, buildBuckets } = require('./kpisController');
+const {
+  resolveTenantEntitlements,
+  syncTenantPlanAndAddons,
+  createVcLowQuoteRecord,
+  listVcLowQuoteRecords,
+  getVcLowQuoteById,
+  isMissingSchemaError,
+} = require('../models/tenantEntitlements');
+const { generateVcLowQuotePDF } = require('../utils/generateVcLowQuotePdf');
+const { runVcLowExpirationsSweep } = require('../cron/vclowPlanExpirations');
 
 // GET /api/super-admin/tenants
 async function listTenants(req, res) {
@@ -38,10 +48,18 @@ async function listTenants(req, res) {
     });
   }
 
-  const enriched = (data || []).map(t => ({
-    ...t,
-    member_count: memberCounts[t.id] || 0,
-    space_count: spaceCounts[t.id] || 0,
+  const enriched = await Promise.all((data || []).map(async (t) => {
+    const entitlements = await resolveTenantEntitlements(supabaseAdmin, t);
+    return {
+      ...t,
+      member_count: memberCounts[t.id] || 0,
+      space_count: spaceCounts[t.id] || 0,
+      plan_code: entitlements.plan_code,
+      subscription_status: entitlements.subscription_status,
+      featured_until: entitlements.featured_until,
+      is_featured_landing: entitlements.is_featured_landing,
+      entitlements,
+    };
   }));
 
   res.json({ tenants: enriched, pagination: { page: parseInt(page), limit: parseInt(limit), total: count || 0 } });
@@ -54,16 +72,18 @@ async function getTenant(req, res) {
     .from('tenants').select('*').eq('id', req.params.id).single();
   if (error || !tenant) return res.status(404).json({ error: 'Coworking introuvable.' });
 
-  const [{ count: memberCount }, { count: spaceCount }, { count: bookingCount }, { count: subCount }] = await Promise.all([
+  const [{ count: memberCount }, { count: spaceCount }, { count: bookingCount }, { count: subCount }, entitlements] = await Promise.all([
     supabaseAdmin.from('profiles').select('*', { count: 'exact', head: true }).eq('tenant_id', tenant.id).in('role', ['member', 'guest']),
     supabaseAdmin.from('espaces').select('*', { count: 'exact', head: true }).eq('tenant_id', tenant.id),
     supabaseAdmin.from('reservations').select('*', { count: 'exact', head: true }).eq('tenant_id', tenant.id),
     supabaseAdmin.from('abonnements').select('*', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('statut', 'active'),
+    resolveTenantEntitlements(supabaseAdmin, tenant),
   ]);
 
   res.json({
     tenant: {
       ...tenant,
+      entitlements,
       stats: { members: memberCount || 0, spaces: spaceCount || 0, bookings: bookingCount || 0, activeSubscriptions: subCount || 0 },
     },
   });
@@ -935,8 +955,168 @@ async function toggleEspace(req, res) {
   }
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// SUPER ADMIN COCKPIT — PLANS VC LOW, BRIQUES MODULAIRES, DEVIS/FACTURES & CRON
+// ══════════════════════════════════════════════════════════════════════════════
+
+// PUT /api/super-admin/tenants/:id/plan
+async function updateTenantPlan(req, res) {
+  try {
+    const result = await syncTenantPlanAndAddons(supabaseAdmin, req.params.id, req.body || {}, req.user?.id);
+    await auditLog(
+      req.user.id,
+      'tenant_plan_updated',
+      'tenant',
+      result.tenant.id,
+      result.tenant.nom,
+      {
+        plan_code: result.entitlements.plan_code,
+        subscription_status: result.entitlements.subscription_status,
+        featured_until: result.entitlements.featured_until,
+        auto_coupled_booking: result.entitlements.auto_coupled_booking,
+        active_addons: result.entitlements.active_addons.map((a) => a.addon_code),
+      },
+      req.ip
+    );
+    res.json({
+      tenant: { ...result.tenant, entitlements: result.entitlements },
+      entitlements: result.entitlements,
+      message: `Offre « ${result.entitlements.pack_name} » enregistrée pour ${result.tenant.nom}.`,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// GET /api/super-admin/vclow-quotes
+async function listVcLowQuotes(req, res) {
+  try {
+    const { tenant_id, doc_type, statut } = req.query;
+    const quotes = await listVcLowQuoteRecords(supabaseAdmin, {
+      tenantId: tenant_id || null,
+      docType: doc_type || null,
+      statut: statut || null,
+    });
+    res.json({ quotes });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// POST /api/super-admin/vclow-quotes
+async function createVcLowQuote(req, res) {
+  try {
+    const payload = { ...(req.body || {}), source: 'super_admin' };
+    if (payload.tenant_id && !payload.client_nom) {
+      const { data: t } = await supabaseAdmin
+        .from('tenants')
+        .select('nom, email, telephone, ville')
+        .eq('id', payload.tenant_id)
+        .maybeSingle();
+      if (t) {
+        payload.client_nom = t.nom;
+        payload.client_email = payload.client_email || t.email;
+        payload.client_telephone = payload.client_telephone || t.telephone;
+        payload.client_ville = payload.client_ville || t.ville;
+      }
+    }
+    const { quote, calculation } = await createVcLowQuoteRecord(supabaseAdmin, payload, req.user?.id);
+    await auditLog(
+      req.user.id,
+      'vclow_quote_created',
+      'vclow_quote',
+      quote.id,
+      quote.numero,
+      { doc_type: quote.doc_type, total_ttc: calculation.total_a_regler_ttc, budget_media_ht: calculation.budget_media_ht },
+      req.ip
+    );
+    res.status(201).json({ quote, calculation, message: `${quote.doc_type === 'facture' ? 'Facture' : 'Devis'} ${quote.numero} créé(e).` });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// PATCH /api/super-admin/vclow-quotes/:id
+async function updateVcLowQuoteStatus(req, res) {
+  try {
+    const { statut, doc_type, notes } = req.body || {};
+    const allowedStatuts = ['demande', 'brouillon', 'emis', 'accepte', 'facture', 'paye', 'annule'];
+    const updates = { updated_at: new Date().toISOString() };
+    if (statut && allowedStatuts.includes(statut)) updates.statut = statut;
+    if (doc_type && ['devis', 'facture'].includes(doc_type)) updates.doc_type = doc_type;
+    if (notes !== undefined) updates.notes = String(notes || '').trim();
+
+    let updated = null;
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('vclow_quotes_invoices')
+        .update(updates)
+        .eq('id', req.params.id)
+        .select('*')
+        .maybeSingle();
+      if (!error && data) updated = data;
+      else if (error && !isMissingSchemaError(error)) return res.status(400).json({ error: error.message });
+    } catch (_) {}
+
+    if (!updated) {
+      // Fallback pré-migration : mettre à jour dans tenants.settings.vclow_quotes
+      const { data: tenants } = await supabaseAdmin.from('tenants').select('id, settings');
+      for (const t of tenants || []) {
+        const list = Array.isArray(t.settings?.vclow_quotes) ? t.settings.vclow_quotes : [];
+        const idx = list.findIndex((q) => q.id === req.params.id || q.numero === req.params.id);
+        if (idx >= 0) {
+          const next = [...list];
+          next[idx] = { ...next[idx], ...updates };
+          await supabaseAdmin
+            .from('tenants')
+            .update({ settings: { ...(t.settings || {}), vclow_quotes: next }, updated_at: updates.updated_at })
+            .eq('id', t.id);
+          updated = next[idx];
+          break;
+        }
+      }
+    }
+
+    if (!updated) return res.status(404).json({ error: 'Document VC LOW introuvable.' });
+    res.json({ quote: updated, message: 'Statut du document mis à jour.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// GET /api/super-admin/vclow-quotes/:id/pdf
+async function downloadVcLowQuotePdf(req, res) {
+  try {
+    const quote = await getVcLowQuoteById(supabaseAdmin, req.params.id);
+    if (!quote) return res.status(404).json({ error: 'Devis / Facture VC LOW introuvable.' });
+    const buf = await generateVcLowQuotePDF(quote);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${quote.numero || 'VC-LOW-Document'}.pdf"`);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// POST /api/super-admin/cron/vclow-expirations & GET /api/cron/vclow-expirations
+async function triggerVcLowExpirations(req, res) {
+  try {
+    const tenantId = req.body?.tenant_id || req.query?.tenant_id || null;
+    const report = await runVcLowExpirationsSweep(supabaseAdmin, { tenantId });
+    res.json({
+      success: true,
+      report,
+      message: `Balayage terminé : ${report.scanned_tenants} établissement(s), ${report.trials_expired} essai(s) expiré(s), ${report.addons_expired} brique(s) expirée(s).`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
 module.exports = {
   listTenants, getTenant, createTenant, updateTenant, deleteTenant, onboardTenant,
+  updateTenantPlan, listVcLowQuotes, createVcLowQuote, updateVcLowQuoteStatus,
+  downloadVcLowQuotePdf, triggerVcLowExpirations,
   getStats, getAuditLogs,
   listUsers, updateUser, deleteUser, getRolesSummary,
   listAllReservations, cancelReservation,

@@ -14,6 +14,7 @@ const cron = require('node-cron');
 const { canMarkReservationNoShow } = require('../models/helpers');
 const { getUnpaidBlockingConfig } = require('../models/financeHelpers');
 const { sweepPastConfirmedReservations } = require('../models/bookingAvailability');
+const { runVcLowExpirationsSweep } = require('./vclowPlanExpirations');
 
 const lastSweepByTenant = new Map();
 const THROTTLE_MS = 60 * 1000;
@@ -249,6 +250,9 @@ async function runLot4AutomationsForTenant(supabaseAdmin, tenantId, options = {}
       });
     }
   }
+
+  // 6. Vérification opportuniste des expirations d'offres VC LOW (essai 30j + briques 10j/20j/30j)
+  await runVcLowExpirationsSweep(supabaseAdmin, { tenantId, now }).catch(() => {});
 
   return summary;
 }

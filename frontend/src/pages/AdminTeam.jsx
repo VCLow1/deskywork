@@ -155,7 +155,7 @@ export default function AdminTeam({ session, embedded = false }) {
           <div>
             <h1 className="font-sora font-bold text-2xl sm:text-3xl text-[#100f0d]">Équipe (Staff & Réception)</h1>
             <p className="text-sm text-on-surface-variant">
-              Créez des accès Staff avec permissions opérationnelles restreintes (Essentiel : 1, Standard : 3, Premium : 10).
+              Créez des accès Staff avec permissions opérationnelles restreintes (Essentiel : 3, Pro : 10, Premium Sur Devis : 5).
             </p>
           </div>
           <button

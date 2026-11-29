@@ -275,16 +275,83 @@ export const SUPER_ADMIN_NAV = [
 ];
 
 // Aplatit les sections (Menu/Sous-menu) en une liste de liens (recherche header, breadcrumb)
+const NAV_ITEM_MODULE_MAP = {
+  admin_dashboard: 'dashboard',
+  staff_dashboard: 'dashboard',
+  admin_reservations: 'reservations',
+  staff_reservations: 'reservations',
+  admin_clients: 'membres',
+  staff_clients: 'membres',
+  admin_abonnements: 'abonnements',
+  staff_abonnements: 'abonnements',
+  admin_payments: 'finance',
+  staff_payments: 'finance',
+  admin_espaces: 'espaces',
+  staff_espaces: 'espaces',
+  admin_formations: 'formations',
+  admin_rapports: 'rapports',
+};
+
 /**
- * Filtre la navigation Admin selon l'activation du module Formations et l'activité :
- * - moduleFormationsActif === false ou activite === 'coworking' : masque Formations
+ * Associe un chemin URL admin au module métier soumis au Feature Gating VC LOW.
  */
-export function getAdminNav(activite = 'mixte', moduleFormationsActif = true) {
+export function getRouteModuleKey(pathname = '') {
+  const p = String(pathname || '').toLowerCase();
+  if (p.startsWith('/admin/clients')) return 'membres';
+  if (p.startsWith('/admin/abonnements')) return 'abonnements';
+  if (p.startsWith('/admin/payments')) return 'finance';
+  if (p.startsWith('/admin/formations') || p.startsWith('/admin/formateurs')) return 'formations';
+  if (p.startsWith('/admin/rapports')) return 'rapports';
+  if (p.startsWith('/admin/reservations') || p.startsWith('/admin/agenda')) return 'reservations';
+  if (p.startsWith('/admin/espaces') || p.startsWith('/admin/pricing')) return 'espaces';
+  return null;
+}
+
+/**
+ * Filtre et marque les éléments de navigation Admin selon :
+ * - activation du module Formations & activité
+ * - Feature Gating VC LOW (`entitlements.modules`) : en mode Premium Sur Devis,
+ *   Membres, Abonnements, Finance, Formations et Rapports affichent un cadenas.
+ */
+export function getAdminNav(activite = 'mixte', moduleFormationsActif = true, entitlements = null) {
   const hideFormations = moduleFormationsActif === false || activite === 'coworking';
-  if (!hideFormations) return ADMIN_NAV;
+  const mods = entitlements?.modules || null;
+
   return ADMIN_NAV.map((section) => ({
     ...section,
-    items: (section.items || []).filter((item) => item.id !== 'admin_formations'),
+    items: (section.items || [])
+      .filter((item) => !(hideFormations && item.id === 'admin_formations'))
+      .map((item) => {
+        const modKey = NAV_ITEM_MODULE_MAP[item.id];
+        if (mods && modKey && mods[modKey] === false) {
+          return {
+            ...item,
+            locked: true,
+            lockedByPlan: true,
+            badge: 'Pack Essentiel+',
+          };
+        }
+        return item;
+      }),
+  }));
+}
+
+export function getStaffNav(entitlements = null) {
+  const mods = entitlements?.modules || null;
+  return STAFF_NAV.map((section) => ({
+    ...section,
+    items: (section.items || []).map((item) => {
+      const modKey = NAV_ITEM_MODULE_MAP[item.id];
+      if (mods && modKey && mods[modKey] === false) {
+        return {
+          ...item,
+          locked: true,
+          lockedByPlan: true,
+          badge: 'Verrouillé',
+        };
+      }
+      return item;
+    }),
   }));
 }
 

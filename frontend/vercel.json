@@ -4,6 +4,12 @@
       "includeFiles": "node_modules/pdfkit/**"
     }
   },
+  "crons": [
+    {
+      "path": "/api/cron/vclow-expirations",
+      "schedule": "0 6 * * *"
+    }
+  ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/api", "destination": "/api/index.js" },

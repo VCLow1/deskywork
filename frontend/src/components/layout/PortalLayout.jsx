@@ -20,6 +20,8 @@ import {
   isCompanyRole,
   ADMIN_NAV,
   getAdminNav,
+  getStaffNav,
+  getRouteModuleKey,
   STAFF_NAV,
   MEMBER_NAV,
   FORMATEUR_NAV,
@@ -29,6 +31,7 @@ import {
   getRoleLabel,
   isAdminRole,
 } from '../../utils/roles';
+import ModuleLockedWall from '../common/ModuleLockedWall';
 
 function getProfilePath(role, typeMembre = null) {
   if (role === 'super_admin') return '/super-admin/dashboard';
@@ -261,26 +264,10 @@ const notificationsCache = new Map();
 /* === NavLink Sidebar === */
 function NavLink({ item, isActive, onClick, dark, collapsed = false }) {
   if (item.locked) {
-    return (
-      <div
-        title="Fonctionnalité bientôt disponible"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: collapsed ? 'center' : 'flex-start',
-          gap: 10,
-          padding: collapsed ? '10px 0' : '10px 14px',
-          borderRadius: 12,
-          fontWeight: 600,
-          fontSize: 13.5,
-          opacity: 0.55,
-          cursor: 'not-allowed',
-          userSelect: 'none',
-          color: dark ? 'rgba(251,255,255,0.55)' : '#6b7280',
-        }}
-      >
+    const inner = (
+      <>
         <span className="material-symbols-outlined" style={{ fontSize: 19, flexShrink: 0 }}>
-          {item.icon}
+          {item.lockedByPlan ? 'lock' : item.icon}
         </span>
         {!collapsed && (
           <>
@@ -293,15 +280,52 @@ function NavLink({ item, isActive, onClick, dark, collapsed = false }) {
                 fontWeight: 700,
                 padding: '2px 8px',
                 borderRadius: 99,
-                background: dark ? 'rgba(255,255,255,0.08)' : 'rgba(16,15,13,0.08)',
-                color: dark ? '#cbd5e1' : '#57534e',
+                background: item.lockedByPlan
+                  ? 'rgba(249,93,0,0.12)'
+                  : (dark ? 'rgba(255,255,255,0.08)' : 'rgba(16,15,13,0.08)'),
+                color: item.lockedByPlan ? '#f95d00' : (dark ? '#cbd5e1' : '#57534e'),
                 flexShrink: 0,
               }}
             >
-              {item.badge || 'Bientôt'}
+              {item.badge || 'Verrouillé'}
             </span>
           </>
         )}
+      </>
+    );
+
+    const lockedStyle = {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: collapsed ? 'center' : 'flex-start',
+      gap: 10,
+      padding: collapsed ? '10px 0' : '10px 14px',
+      borderRadius: 12,
+      fontWeight: 600,
+      fontSize: 13.5,
+      opacity: item.lockedByPlan ? 0.72 : 0.55,
+      cursor: item.lockedByPlan ? 'pointer' : 'not-allowed',
+      userSelect: 'none',
+      textDecoration: 'none',
+      color: dark ? 'rgba(251,255,255,0.65)' : '#6b7280',
+    };
+
+    if (item.lockedByPlan && item.to) {
+      return (
+        <Link
+          to={item.to}
+          onClick={onClick}
+          title="Module verrouillé par votre offre actuelle — cliquez pour voir les options"
+          style={lockedStyle}
+        >
+          {inner}
+        </Link>
+      );
+    }
+
+    return (
+      <div title="Fonctionnalité bientôt disponible" style={lockedStyle}>
+        {inner}
       </div>
     );
   }
@@ -411,6 +435,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
   const [tenantLogo, setTenantLogo] = useState(null);
   const [tenantActivite, setTenantActivite] = useState(() => localStorage.getItem('active_org_activite') || 'mixte');
   const [moduleFormationsActif, setModuleFormationsActif] = useState(() => localStorage.getItem('active_org_formations') !== 'false');
+  const [tenantEntitlements, setTenantEntitlements] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('deskywork_sidebar_collapsed') === 'true'; } catch { return false; }
   });
@@ -498,26 +523,50 @@ export default function PortalLayout({ children, profile, onLogout }) {
         setModuleFormationsActif(Boolean(cached.moduleFormationsActif));
         localStorage.setItem('active_org_formations', String(Boolean(cached.moduleFormationsActif)));
       }
+      if (cached.entitlements) {
+        setTenantEntitlements(cached.entitlements);
+      }
       return;
     }
 
     let cancelled = false;
     async function loadTenantLogo() {
       try {
-        const { data: tenantData } = await supabase
-          .from('tenants')
-          .select('logo_url, settings')
-          .eq('id', tenantId)
-          .single();
+        let logoUrl = null;
+        let activite = null;
+        let modForm = true;
+        let entitlements = null;
+
+        if (['admin', 'staff'].includes(profile?.role)) {
+          const tRes = await tenantAdminApi.getTenant().catch(() => null);
+          if (tRes?.tenant) {
+            logoUrl = tRes.tenant.logo_url || null;
+            activite = tRes.tenant.settings?.activite || null;
+            modForm = tRes.module_formations_actif !== false;
+            entitlements = tRes.entitlements || null;
+          }
+        }
+
+        if (!entitlements) {
+          const { data: tenantData } = await supabase
+            .from('tenants')
+            .select('logo_url, settings')
+            .eq('id', tenantId)
+            .single();
+          if (tenantData) {
+            logoUrl = logoUrl || tenantData.logo_url || null;
+            activite = activite || tenantData.settings?.activite || null;
+            modForm = tenantData.settings?.module_formations_actif !== false;
+          }
+        }
+
         if (cancelled) return;
         loadedTenantRef.current = tenantId;
-        const logoUrl = tenantData?.logo_url || null;
-        const activite = tenantData?.settings?.activite || null;
-        const modForm = tenantData?.settings?.module_formations_actif !== false;
         tenantMetaCache.set(tenantId, {
           logoUrl,
           activite,
           moduleFormationsActif: modForm,
+          entitlements,
           expiresAt: Date.now() + PORTAL_META_CACHE_TTL_MS,
         });
         if (logoUrl && !profile?.photo_url && !profile?.avatar_url) {
@@ -529,6 +578,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
         }
         setModuleFormationsActif(modForm);
         localStorage.setItem('active_org_formations', String(modForm));
+        if (entitlements) setTenantEntitlements(entitlements);
       } catch (e) {
         // silencieux
       }
@@ -758,14 +808,20 @@ export default function PortalLayout({ children, profile, onLogout }) {
   const navSections = isSuperAdmin
     ? SUPER_ADMIN_NAV
     : isStaff
-      ? STAFF_NAV
+      ? getStaffNav(tenantEntitlements)
       : adminView
-        ? getAdminNav(tenantActivite, moduleFormationsActif)
+        ? getAdminNav(tenantActivite, moduleFormationsActif, tenantEntitlements)
         : isTrainer
           ? FORMATEUR_NAV
           : isCompany
             ? COMPANY_NAV
             : MEMBER_NAV;
+  const currentRouteModuleKey = (adminView || isStaff) && !isSuperAdmin ? getRouteModuleKey(location.pathname) : null;
+  const isCurrentRouteLocked = Boolean(
+    currentRouteModuleKey &&
+    tenantEntitlements?.modules &&
+    tenantEntitlements.modules[currentRouteModuleKey] === false
+  );
   const navItems = flattenNav(navSections);
   const homePath = getHomePath(profile?.role, profile?.type_membre);
   const profilePath = getProfilePath(profile?.role, profile?.type_membre);
@@ -1844,7 +1900,11 @@ export default function PortalLayout({ children, profile, onLogout }) {
                 </span>
               ))}
             </nav>
-            {children}
+            {isCurrentRouteLocked ? (
+              <ModuleLockedWall moduleKey={currentRouteModuleKey} entitlements={tenantEntitlements} />
+            ) : (
+              children
+            )}
           </div>
         </main>
       </div>

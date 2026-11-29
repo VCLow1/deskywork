@@ -468,6 +468,8 @@ export default function AdminDashboard({ session }) {
     userId ? { id: userId, email, role: metadata.role || 'admin', ...metadata } : null
   );
   const [period, setPeriod] = useState(DEFAULT_PERIOD);
+  const [entitlements, setEntitlements] = useState(null);
+  const [commissionSummary, setCommissionSummary] = useState(null);
   const [kpis, setKpis] = useState(null);
   const [chart, setChart] = useState(null);
   const [formations, setFormations] = useState([]);
@@ -642,6 +644,8 @@ export default function AdminDashboard({ session }) {
     ]).then(([tRes, gRes]) => {
       if (cancelled) return;
       if (tRes?.tenant) setCoworking(tRes.tenant);
+      if (tRes?.entitlements) setEntitlements(tRes.entitlements);
+      if (tRes?.commission_summary) setCommissionSummary(tRes.commission_summary);
       if (gRes?.guests) setGuests(gRes.guests);
       if (
         tRes?.onboarding_completed === false &&
@@ -903,6 +907,88 @@ export default function AdminDashboard({ session }) {
         <div className="mb-4 p-3.5 bg-error-container text-on-error-container text-sm rounded-2xl flex items-center gap-2">
           <span className="material-symbols-outlined text-[18px]">warning</span>
           {error}
+        </div>
+      )}
+
+      {/* Bandeau VC LOW : Essai gratuit / Mode Premium À la Carte / Compteur Commission 10% */}
+      {entitlements?.is_in_trial && entitlements?.trial_days_left !== null && (
+        <div className="mb-4 p-4 rounded-2xl border border-[#f95d00]/30 bg-[#f95d00]/8 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm">
+            <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 20 }}>schedule</span>
+            <span>
+              <strong>1er mois d&apos;essai gratuit ({entitlements.pack_name})</strong> : il vous reste{' '}
+              <strong className="text-[#f95d00]">{entitlements.trial_days_left} jour(s)</strong> (sans engagement · 0,000 DT frais d&apos;installation).
+            </span>
+          </div>
+          <Link
+            to="/admin/settings?tab=abonnement"
+            style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+            className="px-4 py-2 rounded-xl text-xs font-bold hover:opacity-95 no-underline"
+          >
+            Voir mon abonnement
+          </Link>
+        </div>
+      )}
+
+      {entitlements && !entitlements.is_full_management && (
+        <div className="mb-5 rounded-2xl border border-[#f95d00]/25 bg-surface-container-lowest p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#f95d00]/12 text-[#f95d00] flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>tune</span>
+              </div>
+              <div>
+                <p className="font-sora font-bold text-sm text-[#100f0d]">
+                  Mode allégé — Offre {entitlements.pack_name}
+                  {entitlements.auto_coupled_booking && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                      Module Réservation offert (couplage 20j/30j)
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Modules actifs : Aujourd&apos;hui allégé, Réservations (Agenda, Plan 2D, Check-in/Check-out) et Espaces.
+                  Membres, Abonnements, Finance complète et Formations sont verrouillés.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/admin/settings?tab=abonnement"
+              style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+              className="px-4 py-2 rounded-xl text-xs font-bold hover:opacity-95 no-underline shrink-0"
+            >
+              Débloquer la gestion complète
+            </Link>
+          </div>
+
+          {entitlements.booking_billing_model === 'commission_10' && commissionSummary && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-outline-variant/15">
+              <div className="p-3.5 rounded-xl bg-[#f6f4f1]">
+                <p className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+                  Réservations DeskyWork ({commissionSummary.period_label})
+                </p>
+                <p className="font-sora font-extrabold text-xl text-[#100f0d] mt-1">
+                  {commissionSummary.confirmed_bookings_count} confirmée(s)
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#f6f4f1]">
+                <p className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+                  Volume réservé via DeskyWork
+                </p>
+                <p className="font-sora font-extrabold text-xl text-[#100f0d] mt-1">
+                  <Money amount={commissionSummary.gross_revenue_ttc} />
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#f95d00]/10 border border-[#f95d00]/25">
+                <p className="text-xs font-bold text-[#f95d00] uppercase tracking-wider">
+                  Commission due ({commissionSummary.commission_pct}% · période en cours)
+                </p>
+                <p className="font-sora font-extrabold text-xl text-[#f95d00] mt-1">
+                  <Money amount={commissionSummary.commission_due_ht} showTaxType="HT" />
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -4,6 +4,7 @@ const router = express.Router();
 const { authenticate } = require('../middleware/authenticate');
 const { requireRoles } = require('../middleware/requireRoles');
 const { requirePermission } = require('../middleware/requirePermission');
+const { requireTenantModule } = require('../middleware/requireTenantModule');
 const {
   getTenant,
   updateTenant,
@@ -91,18 +92,18 @@ router.post('/upload', authenticate, uploadPhoto);
 // Onboarding
 router.post('/admin/onboarding/complete', authenticate, requirePermission('parametres'), completeOnboarding);
 
-// Membres, Personnes (Invités / Prospects) & Clients
-router.get('/admin/members', authenticate, requireRoles('super_admin', 'admin', 'staff'), listMembers);
-router.post('/admin/members', authenticate, requirePermission('clients_lecture_creation'), createMember);
-router.post('/admin/personnes', authenticate, requirePermission('clients_lecture_creation'), createPersonne);
-router.post('/admin/personnes/merge', authenticate, requirePermission('archivage_fusion_membres'), mergePersonnes);
-router.post('/admin/personnes/:id/archive', authenticate, requirePermission('archivage_fusion_membres'), archivePersonne);
-router.post('/admin/personnes/:id/restore', authenticate, requirePermission('archivage_fusion_membres'), restorePersonne);
-router.get('/admin/personnes/check-phone', authenticate, requireRoles('super_admin', 'admin', 'staff'), checkPersonnePhone);
-router.get('/admin/personnes/:id/360', authenticate, requireRoles('super_admin', 'admin', 'staff'), getPersonne360);
-router.patch('/admin/personnes/:id/notes', authenticate, requireRoles('super_admin', 'admin', 'staff'), updatePersonneNotes);
-router.get('/admin/members/:id/history', authenticate, requireRoles('super_admin', 'admin', 'staff'), getMemberHistory);
-router.get('/admin/clients/overview', authenticate, requireRoles('super_admin', 'admin', 'staff'), getClientsOverview);
+// Membres, Personnes (Invités / Prospects) & Clients (verrouillé 403 en mode Premium Sur Devis)
+router.get('/admin/members', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), listMembers);
+router.post('/admin/members', authenticate, requirePermission('clients_lecture_creation'), requireTenantModule('membres'), createMember);
+router.post('/admin/personnes', authenticate, requirePermission('clients_lecture_creation'), requireTenantModule('membres'), createPersonne);
+router.post('/admin/personnes/merge', authenticate, requirePermission('archivage_fusion_membres'), requireTenantModule('membres'), mergePersonnes);
+router.post('/admin/personnes/:id/archive', authenticate, requirePermission('archivage_fusion_membres'), requireTenantModule('membres'), archivePersonne);
+router.post('/admin/personnes/:id/restore', authenticate, requirePermission('archivage_fusion_membres'), requireTenantModule('membres'), restorePersonne);
+router.get('/admin/personnes/check-phone', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), checkPersonnePhone);
+router.get('/admin/personnes/:id/360', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), getPersonne360);
+router.patch('/admin/personnes/:id/notes', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), updatePersonneNotes);
+router.get('/admin/members/:id/history', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), getMemberHistory);
+router.get('/admin/clients/overview', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('membres'), getClientsOverview);
 
 // Unités & Postes (LOT 3)
 router.get('/admin/unites', authenticate, requireRoles('super_admin', 'admin', 'staff'), listAdminUnites);
@@ -132,13 +133,13 @@ router.patch('/admin/incidents/:id', authenticate, requireRoles('super_admin', '
 router.post('/admin/incidents/:id/archive', authenticate, requireRoles('super_admin', 'admin'), incidentsHandlers.archive);
 router.post('/admin/incidents/:id/restore', authenticate, requireRoles('super_admin', 'admin'), incidentsHandlers.restore);
 
-router.get('/admin/devis-factures', authenticate, requireRoles('super_admin', 'admin', 'staff'), devisFacturesHandlers.list);
-router.post('/admin/devis-factures', authenticate, requirePermission('factures_avoirs'), devisFacturesHandlers.create);
-router.patch('/admin/devis-factures/:id', authenticate, requirePermission('factures_avoirs'), devisFacturesHandlers.update);
-router.post('/admin/devis-factures/:id/avoir', authenticate, requirePermission('factures_avoirs'), createAvoirFromFacture);
-router.get('/admin/devis-factures/:id/pdf', authenticate, requireRoles('super_admin', 'admin', 'staff'), downloadDevisFacturePdf);
-router.post('/admin/devis-factures/:id/archive', authenticate, requirePermission('factures_avoirs'), devisFacturesHandlers.archive);
-router.post('/admin/devis-factures/:id/restore', authenticate, requirePermission('factures_avoirs'), devisFacturesHandlers.restore);
+router.get('/admin/devis-factures', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), devisFacturesHandlers.list);
+router.post('/admin/devis-factures', authenticate, requirePermission('factures_avoirs'), requireTenantModule('finance'), devisFacturesHandlers.create);
+router.patch('/admin/devis-factures/:id', authenticate, requirePermission('factures_avoirs'), requireTenantModule('finance'), devisFacturesHandlers.update);
+router.post('/admin/devis-factures/:id/avoir', authenticate, requirePermission('factures_avoirs'), requireTenantModule('finance'), createAvoirFromFacture);
+router.get('/admin/devis-factures/:id/pdf', authenticate, requireRoles('super_admin', 'admin', 'staff'), requireTenantModule('finance'), downloadDevisFacturePdf);
+router.post('/admin/devis-factures/:id/archive', authenticate, requirePermission('factures_avoirs'), requireTenantModule('finance'), devisFacturesHandlers.archive);
+router.post('/admin/devis-factures/:id/restore', authenticate, requirePermission('factures_avoirs'), requireTenantModule('finance'), devisFacturesHandlers.restore);
 
 // Équipe (Staff) & Matrice des permissions (verrouillé 403 pour Réceptionniste)
 router.get('/admin/my-permissions', authenticate, requireRoles('super_admin', 'admin', 'staff'), getMyPermissions);

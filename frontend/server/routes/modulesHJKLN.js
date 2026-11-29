@@ -13,6 +13,10 @@ const { buildZipBuffer } = require('../models/zipBuilder');
 const { logActivity } = require('../models/activityLogger');
 const { requirePermission } = require('../middleware/requirePermission');
 const { emitNotification } = require('../services/socketService');
+const {
+  resolveTenantEntitlements,
+  createVcLowQuoteRecord,
+} = require('../models/tenantEntitlements');
 
 function isMissingSchemaError(err) {
   const msg = String(err?.message || '').toLowerCase();
@@ -382,7 +386,7 @@ router.get('/public/coworkings', async (req, res) => {
   try {
     let { data, error } = await supabaseAdmin
       .from('tenants')
-      .select('id, nom, slug, description, adresse, ville, pays, email, telephone, site_web, logo_url, cover_url, latitude, longitude, settings, created_at')
+      .select('*')
       .or('statut.eq.actif,statut.eq.valide,statut.eq.approuve,statut.is.null')
       .order('nom', { ascending: true });
 
@@ -391,7 +395,7 @@ router.get('/public/coworkings', async (req, res) => {
     if (!data || data.length === 0) {
       const { data: allTenants } = await supabaseAdmin
         .from('tenants')
-        .select('id, nom, slug, description, adresse, ville, pays, email, telephone, site_web, logo_url, cover_url, latitude, longitude, settings, created_at')
+        .select('*')
         .limit(10);
       if (allTenants && allTenants.length > 0) {
         data = allTenants;
@@ -491,21 +495,36 @@ router.get('/public/coworkings', async (req, res) => {
         return isShared ? occ < cap : occ === 0;
       }).length;
 
-      const { settings, ...publicTenant } = t;
+      const { settings } = t;
+      const entitlements = await resolveTenantEntitlements(supabaseAdmin, t);
       const galleryPhotos = Array.isArray(settings?.gallery_photos) ? settings.gallery_photos : [];
       const spacePhotos = tSpaces.map((s) => s.photo_url).filter(Boolean);
       const galleryPreview = [...new Set([t.cover_url, ...galleryPhotos, ...spacePhotos].filter(Boolean))].slice(0, 4);
-      const saasPack = settings?.saas_pack || 'essentiel';
       const hasSettingsFp = Array.isArray(settings?.floor_plans) && settings.floor_plans.some((p) => p.is_active !== false);
 
       return {
-        ...publicTenant,
+        id: t.id,
+        nom: t.nom,
+        slug: t.slug,
+        description: t.description,
+        adresse: t.adresse,
+        ville: t.ville,
+        pays: t.pays,
+        email: t.email,
+        telephone: t.telephone,
+        site_web: t.site_web,
+        logo_url: t.logo_url,
+        cover_url: t.cover_url,
+        created_at: t.created_at,
         latitude: t.latitude != null ? Number(t.latitude) : null,
         longitude: t.longitude != null ? Number(t.longitude) : null,
-        // Pack SaaS de l'établissement (stocké dans tenants.settings.saas_pack : essentiel | standard | premium)
-        saas_pack: saasPack,
-        is_featured: saasPack === 'premium',
-        is_partner: ['premium', 'standard'].includes(saasPack) || Boolean(settings?.is_partner),
+        // Visibilité & Grille VC LOW : Pro actif OU brique Landing Page active (`featured_until > now()`)
+        plan_code: entitlements.plan_code,
+        saas_pack: entitlements.plan_code,
+        is_featured: entitlements.is_featured_landing,
+        featured_badge: entitlements.featured_badge,
+        featured_until: entitlements.featured_until,
+        is_partner: entitlements.is_featured_landing || Boolean(settings?.partenaire_officiel || settings?.is_partner),
         has_floor_plan: sqlFloorPlanTenantIds.has(t.id) || hasSettingsFp,
         space_count: tSpaces.length,
         live_spaces_total: tSpaces.length,
@@ -522,9 +541,10 @@ router.get('/public/coworkings', async (req, res) => {
       };
     }));
 
-    // Pack Premium : badge « Mis en avant » + priorité algorithmique TOURNANTE.
-    // Les établissements Premium passent en tête ; leur ordre tourne toutes les heures
-    // (rotation équitable), les autres restent triés par nom.
+    // Visibilité & Mise en avant Landing Page (VC LOW) :
+    // - Section « À la une / Recommandés » = UNIQUEMENT Pack Pro actif ou Brique Landing Page active (`featured_until > now()`)
+    // - Priorité d'affichage dans les recherches : Pro & Sponsorisés en tête (rotation horaire équitable),
+    //   suivis des établissements Essentiel triés par nom.
     const featured = enriched.filter((t) => t.is_featured);
     const regular = enriched.filter((t) => !t.is_featured);
     if (featured.length > 1) {
@@ -532,7 +552,10 @@ router.get('/public/coworkings', async (req, res) => {
       featured.push(...featured.splice(0, offset));
     }
 
-    res.json({ coworkings: [...featured, ...regular] });
+    res.json({
+      coworkings: [...featured, ...regular],
+      featured_coworkings: featured,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -988,7 +1011,11 @@ router.post('/public/partner-request', async (req, res) => {
     const cleanEmail = email.trim().toLowerCase();
     const act = ['coworking', 'centre_formation', 'mixte'].includes(activite) ? activite : 'coworking';
     const actLabels = { coworking: 'Coworking uniquement', centre_formation: 'Centre de formation uniquement', mixte: 'Coworking & Centre de formation (Mixte)' };
-    const packLabels = { essentiel: 'Essentiel (90,000 DT HT/mois)', standard: 'Standard (150,000 DT HT/mois)', premium: 'Premium (220,000 DT HT/mois)' };
+    const packLabels = {
+      essentiel: 'Essentiel (79,000 DT HT/mois · 210,000 DT HT/trimestre)',
+      pro: 'Pro — Recommandé (149,000 DT HT/mois · 390,000 DT HT/trimestre)',
+      premium_custom: 'Premium Sur Devis / À la Carte',
+    };
 
     // 1. Créer une trace de qualification B2B dans contacts
     const details = [
@@ -1051,6 +1078,104 @@ router.post('/public/partner-request', async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Votre demande partenaire a bien été enregistrée ! Notre équipe vous contactera sous 24h pour activer votre espace de gestion.',
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/public/custom-quote — Simulateur Landing "Pack Premium Sur Devis" -> Super Admin
+router.post('/public/custom-quote', async (req, res) => {
+  try {
+    const {
+      nom_etablissement,
+      ville = '',
+      nom_contact = '',
+      email,
+      telephone = '',
+      notes = '',
+      plan_code = 'premium_custom',
+      billing_cycle = 'custom',
+      landing_enabled = false,
+      landing_days = 20,
+      sponsoring_enabled = false,
+      sponsoring_days = 20,
+      budget_media_ht = 0,
+      booking_enabled = false,
+      booking_model = 'fixed_49',
+    } = req.body || {};
+
+    if (!nom_etablissement?.trim() || !email?.trim()) {
+      return res.status(400).json({ error: "Le nom de l'établissement et l'adresse e-mail sont obligatoires." });
+    }
+    if (plan_code === 'premium_custom' && !landing_enabled && !sponsoring_enabled && !booking_enabled) {
+      return res.status(400).json({ error: 'Sélectionnez au moins une brique pour simuler votre devis.' });
+    }
+
+    const { quote, calculation } = await createVcLowQuoteRecord(supabaseAdmin, {
+      doc_type: 'devis',
+      statut: 'demande',
+      plan_code,
+      billing_cycle,
+      landing_enabled: Boolean(landing_enabled),
+      landing_days: Number(landing_days || 20),
+      sponsoring_enabled: Boolean(sponsoring_enabled),
+      sponsoring_days: Number(sponsoring_days || 20),
+      budget_media_ht: Number(budget_media_ht || 0),
+      booking_enabled: Boolean(booking_enabled),
+      booking_model: booking_model || 'fixed_49',
+      client_nom: nom_etablissement.trim(),
+      client_email: email.trim().toLowerCase(),
+      client_telephone: String(telephone || '').trim(),
+      client_ville: String(ville || '').trim(),
+      notes: [nom_contact ? `Contact : ${nom_contact.trim()}` : '', String(notes || '').trim()].filter(Boolean).join(' · '),
+      source: 'landing_simulator',
+    });
+
+    // Trace garantie dans contacts (fallback pré-migration et CRM)
+    try {
+      const summaryText = [
+        `Devis ${quote.numero} — ${nom_etablissement.trim()} (${ville || 'Tunisie'})`,
+        `Contact : ${nom_contact || '—'} | E-mail : ${email.trim()} | Tél : ${telephone || '—'}`,
+        `Honoraires VC LOW HT (net après remise ${calculation.discount_pct}%) : ${Number(calculation.service_net_ht).toFixed(3)} DT HT`,
+        `Honoraires VC LOW TTC (TVA ${calculation.tva_pct}%) : ${Number(calculation.service_ttc).toFixed(3)} DT TTC`,
+        calculation.budget_media_ht > 0 ? `Budget Média Meta isolé (hors honoraires) : ${Number(calculation.budget_media_ht).toFixed(3)} DT` : null,
+        calculation.auto_coupled_booking ? 'Couplage auto : Module Réservation Seul OFFERT (20j/30j)' : null,
+        `Total général estimé : ${Number(calculation.total_a_regler_ttc).toFixed(3)} DT`,
+        `<!--VCLOW_JSON:${JSON.stringify(quote)}-->`,
+      ].filter(Boolean).join('\n');
+
+      await supabaseAdmin.from('contacts').insert({
+        nom: `${nom_contact || nom_etablissement.trim()} (${nom_etablissement.trim()})`,
+        email: email.trim().toLowerCase(),
+        sujet: `[DEVIS PREMIUM] ${quote.numero} — ${nom_etablissement.trim()}`,
+        message: summaryText,
+      });
+    } catch (_) {}
+
+    // Notifier les Super Admins
+    try {
+      const { data: superAdmins } = await supabaseAdmin
+        .from('profiles')
+        .select('id')
+        .or('role.eq.super_admin,is_super_admin.eq.true');
+      for (const sa of superAdmins || []) {
+        await supabaseAdmin.from('notifications').insert({
+          user_id: sa.id,
+          titre: `Nouvelle demande de devis ${quote.numero}`,
+          message: `${nom_etablissement.trim()} (${ville || 'Tunisie'}) a simulé un Pack Premium Sur Devis : ${Number(calculation.service_ttc).toFixed(3)} DT TTC d'honoraires` +
+            (calculation.budget_media_ht > 0 ? ` + ${Number(calculation.budget_media_ht).toFixed(3)} DT budget pub Meta.` : '.'),
+          type: 'info',
+          lu: false,
+        });
+      }
+    } catch (_) {}
+
+    res.status(201).json({
+      success: true,
+      quote,
+      calculation,
+      message: `Votre demande de devis ${quote.numero} a été transmise à l'équipe VC LOW / DeskyWork !`,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

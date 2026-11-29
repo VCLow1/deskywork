@@ -52,4 +52,14 @@ export const guestApi = {
     if (!r.ok) throw new Error(json.error || 'Erreur lors de la soumission.');
     return json;
   },
+  submitCustomQuote: async (payload) => {
+    const r = await fetch(`${API_URL}/api/public/custom-quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || 'Erreur lors de l’envoi du devis personnalisé.');
+    return json;
+  },
 };

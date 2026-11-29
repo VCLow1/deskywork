@@ -270,10 +270,10 @@ export default function SuperAdminValidation({ session }) {
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1 font-bold text-[#f95d00]">
                               <span className="material-symbols-outlined text-[16px]">workspace_premium</span>
-                              {org.pack_details?.name || 'Pack Standard'}
+                              {org.pack_details?.name || 'Pack Pro'}
                             </span>
                             <span className="font-sora font-extrabold text-xs text-[#100f0d]">
-                              {org.pack_details?.prix_label || '150,000 DT/mois HT'}
+                              {org.pack_details?.prix_label || '149,000 DT/mois HT'}
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-700 flex flex-wrap gap-x-3 gap-y-0.5">
