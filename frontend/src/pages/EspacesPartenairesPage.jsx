@@ -8,6 +8,7 @@ import { guestApi } from '../services/api/guests';
 import { PLANS, DEFAULT_TVA_PCT, computeTTC, normalizePlanCode } from '../config/plans';
 import { quarterlySavings, nextSteps } from '../config/packUi';
 import Money from '../components/common/Money';
+import { formatPrice } from '../utils/format';
 import PackDetailPanel from '../components/packs/PackDetailPanel';
 import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
 
@@ -25,12 +26,12 @@ const PACK_CARDS = [
   {
     key: 'pro',
     icon: 'workspace_premium',
-    highlights: ['Tout Essentiel + espaces illimités', 'Mise en avant Landing + Recommandé', 'Statistiques Visibilité Marketplace'],
+    highlights: ['Tout Essentiel + espaces illimités', 'Visibilité permanente Landing Page', 'Badge Recommandé + Support prioritaire'],
   },
   {
     key: 'premium_custom',
     icon: 'extension',
-    highlights: ['Briques indépendantes à la carte', 'Réservation offerte dès 20j/30j', 'Remise groupée -10% à -15%'],
+    highlights: ['Briques indépendantes à la carte', 'Réservation offerte dès 20j/30j', 'Remise groupée jusqu\'à −15%'],
   },
 ];
 
@@ -288,9 +289,8 @@ export default function EspacesPartenairesPage({ session }) {
                         ) : (
                           <div>
                             <p className="font-sora font-extrabold text-2xl text-[#f95d00]">
-                              <Money amount={pHt} showTaxType="HT" />{' '}
-                              <span className="text-xs font-normal text-stone-500">
-                                / {isQuarterly ? 'trimestre' : 'mois'}
+                              {formatPrice(pHt)} <span className="text-xs font-normal text-stone-500">
+                                HT / {isQuarterly ? 'trimestre' : 'mois'}
                               </span>
                             </p>
                             {isQuarterly && cardSavings.amount > 0 && (
@@ -393,7 +393,7 @@ export default function EspacesPartenairesPage({ session }) {
                     <div className="flex items-baseline justify-between">
                       <span className="text-xs text-stone-600">Tarif après essai</span>
                       <span className="font-sora font-extrabold text-lg text-[#f95d00]">
-                        <Money amount={priceHt} showTaxType="HT" />
+                        {formatPrice(priceHt, { showTaxType: 'HT' })}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-stone-600">
@@ -427,7 +427,7 @@ export default function EspacesPartenairesPage({ session }) {
                   <p>
                     {isCustom
                       ? 'Aucune reconduction tacite · Devis PDF détaillé sous 24h.'
-                      : '1er mois d’essai gratuit · 0,000 DT frais d’installation · Sans engagement.'}
+                      : '1er mois d’essai gratuit · 0 DT frais d’installation · Sans engagement.'}
                   </p>
                 </div>
               </div>

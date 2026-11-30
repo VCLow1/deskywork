@@ -28,6 +28,21 @@ export function formatDT(amount, { suffix = true, showTaxType = null } = {}) {
 }
 
 /**
+ * Formate un montant en prix court sans décimales pour les cartes tarifaires.
+ * Ex : 79 → « 79 DT HT », 149 → « 149 DT HT ».
+ * @param {number|string|null|undefined} amount
+ * @param {{showTaxType?: 'HT'|'TTC'|null}} [opts]
+ */
+export function formatPrice(amount, { showTaxType = null } = {}) {
+  const n = Number(amount);
+  const safe = Number.isFinite(n) ? n : 0;
+  const taxSuffix = showTaxType === 'HT' || showTaxType === 'TTC' ? ` ${showTaxType}` : '';
+  // If the value is an integer, show without decimals; otherwise 1 decimal
+  const formatted = Number.isInteger(safe) ? String(safe) : safe.toFixed(1).replace('.', ',');
+  return `${formatted} DT${taxSuffix}`;
+}
+
+/**
  * Formate un montant ou retourne `zeroLabel` ("Gratuit" / "Inclus") si le prix est <= 0.
  * Jamais de "0,000 DT / heure".
  */

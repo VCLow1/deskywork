@@ -13,7 +13,7 @@ import { PLANS } from '../config/plans';
 import Money from '../components/common/Money';
 import PackDetailPanel from '../components/packs/PackDetailPanel';
 import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
-import { formatDT, formatDateTunis, formatTimeTunis } from '../utils/format';
+import { formatDT, formatDateTunis, formatTimeTunis, formatPrice } from '../utils/format';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
 const partnerThirtyThree = PARTNER_THIRTY_THREE_BASE64;
 const partnerNero = PARTNER_NERO_BASE64;
@@ -123,126 +123,208 @@ function FeatureCard({ icon, title, desc, dark }) {
   );
 }
 
-/* ─── Pricing Card ─── */
-function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceLabel, period, desc, features, highlighted, cta, ctaTo, onCtaClick, onInspect, isInspected, dark }) {
+/* ─── Pricing Card (v2 — épurée, attractive, prix sans décimales) ─── */
+function PricingCard({ badge, title, priceHt, customPriceLabel, period, desc, features, highlighted, cta, ctaTo, onCtaClick, onInspect, isInspected, dark }) {
   const [hov, setHov] = useState(false);
   const EC = getThemeColors(dark);
+
+  const cardBg = highlighted
+    ? (dark ? '#1a0e04' : '#100f0d')
+    : EC.cardBg;
+
+  const borderColor = isInspected
+    ? EC.cobalt
+    : hov
+      ? EC.cobalt
+      : highlighted
+        ? EC.cobalt
+        : EC.outline;
+
+  const shadow = hov || isInspected
+    ? '0 20px 56px rgba(249,93,0,.26)'
+    : highlighted
+      ? '0 10px 40px rgba(249,93,0,.20)'
+      : (dark ? '0 2px 12px rgba(0,0,0,.35)' : '0 2px 12px rgba(0,13,35,.06)');
+
   return (
-    <div className="col-md-4">
+    <div className="col-md-4 mb-4">
       <div
         onMouseEnter={() => setHov(true)}
         onMouseLeave={() => setHov(false)}
         style={{
-          backgroundColor: highlighted ? (dark ? '#221408' : '#100f0d') : EC.cardBg,
-          borderRadius: 24,
-          padding: '2rem',
+          backgroundColor: cardBg,
+          borderRadius: 28,
+          padding: '2rem 1.75rem',
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
-          border: isInspected
-            ? `2.5px solid ${EC.cobalt}`
-            : highlighted
-              ? `2px solid ${EC.cobalt}`
-              : `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
-          boxShadow: hov || isInspected
-            ? '0 16px 48px rgba(249,93,0,.22)'
-            : highlighted
-              ? (dark ? '0 8px 32px rgba(249,93,0,.25)' : '0 12px 36px rgba(249,93,0,.18)')
-              : (dark ? '0 2px 10px rgba(0,0,0,.3)' : '0 2px 8px rgba(0,13,35,.04)'),
-          transition: 'all .3s ease',
-          transform: hov ? 'translateY(-4px)' : 'none',
+          border: `2px solid ${borderColor}`,
+          boxShadow: shadow,
+          transition: 'all .28s cubic-bezier(.4,0,.2,1)',
+          transform: hov ? 'translateY(-6px)' : 'none',
           position: 'relative', overflow: 'hidden',
         }}
       >
+        {/* Glow top-right for highlighted card */}
         {highlighted && (
           <div style={{
-            position: 'absolute', top: 0, right: 0, width: 160, height: 160,
-            background: `radial-gradient(circle, ${EC.cobalt}44 0%, transparent 70%)`,
-            borderRadius: '50%', transform: 'translate(30%,-30%)', pointerEvents: 'none',
+            position: 'absolute', top: -60, right: -60,
+            width: 200, height: 200,
+            background: 'radial-gradient(circle, rgba(249,93,0,.35) 0%, transparent 70%)',
+            pointerEvents: 'none',
           }} />
         )}
-        <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+
+        {/* Badge row */}
+        <div style={{ marginBottom: '1.25rem', minHeight: 28 }}>
           {badge && (
             <span style={{
-              display: 'inline-block',
-              backgroundColor: highlighted ? EC.cobalt : EC.cobaltLight,
-              color: highlighted ? '#ffffff' : (dark ? '#ff8a3d' : '#100f0d'),
-              fontSize: '.72rem', fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase',
-              padding: '5px 12px', borderRadius: 100,
-            }}>{badge}</span>
-          )}
-          {trialBadge && (
-            <span style={{
-              display: 'inline-block',
-              backgroundColor: highlighted ? 'rgba(47,190,143,0.18)' : 'rgba(47,190,143,0.12)',
-              color: highlighted ? '#6ee7b7' : '#047857',
-              fontSize: '.72rem', fontWeight: 700,
-              padding: '5px 10px', borderRadius: 100,
-            }}>{trialBadge}</span>
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              backgroundColor: highlighted ? EC.cobalt : (dark ? 'rgba(249,93,0,.18)' : '#fff3ea'),
+              color: highlighted ? '#ffffff' : (dark ? '#ff8a3d' : '#c94800'),
+              fontSize: '.7rem', fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase',
+              padding: '5px 13px', borderRadius: 100,
+            }}>
+              {highlighted && <span style={{ fontSize: 12 }}>★</span>}
+              {badge}
+            </span>
           )}
         </div>
-        <h4 style={{ fontFamily: 'Sora,sans-serif', fontWeight: 700, color: highlighted ? '#fbffff' : EC.navy, marginBottom: '.4rem' }}>{title}</h4>
-        <p style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.875rem', marginBottom: '1.25rem' }}>{desc}</p>
-        <div style={{ marginBottom: '1.25rem' }}>
+
+        {/* Pack name */}
+        <h3 style={{
+          fontFamily: 'Sora,sans-serif', fontWeight: 800,
+          fontSize: 'clamp(1.4rem,3vw,1.75rem)',
+          color: highlighted ? '#ffffff' : EC.navy,
+          margin: '0 0 .3rem',
+          letterSpacing: '-.02em',
+        }}>
+          {title}
+        </h3>
+
+        {/* Tagline */}
+        <p style={{
+          color: highlighted ? 'rgba(255,255,255,.65)' : EC.muted,
+          fontSize: '.83rem', lineHeight: 1.5,
+          margin: '0 0 1.5rem', minHeight: 38,
+        }}>
+          {desc}
+        </p>
+
+        {/* Price block */}
+        <div style={{ marginBottom: '1.75rem' }}>
           {customPriceLabel ? (
-            <div>
-              <span style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'Sora,sans-serif', color: highlighted ? '#fbffff' : EC.navy }}>
+            <>
+              <div style={{
+                fontSize: 'clamp(1.9rem,4vw,2.4rem)', fontWeight: 900,
+                fontFamily: 'Sora,sans-serif',
+                color: highlighted ? '#ffffff' : EC.navy,
+                lineHeight: 1,
+              }}>
                 {customPriceLabel}
-              </span>
-              <div style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.78rem', marginTop: 4 }}>
-                Briques dès 70,000 DT HT · Remise groupée -10% à -15%
               </div>
-            </div>
+              <div style={{ color: highlighted ? 'rgba(255,255,255,.5)' : EC.muted, fontSize: '.78rem', marginTop: 6 }}>
+                Briques à partir de <strong style={{ color: highlighted ? 'rgba(255,255,255,.75)' : EC.navy }}>70 DT HT</strong> · Remise jusqu'à −15%
+              </div>
+            </>
           ) : (
-            <div>
-              <span style={{ fontSize: '2.1rem', fontWeight: 800, fontFamily: 'Sora,sans-serif', color: highlighted ? '#fbffff' : EC.navy }}>
-                <Money amount={priceHt} showTaxType="HT" />
-              </span>
-              {period && (
-                <span style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.85rem', marginLeft: 6 }}>
-                  {period}
+            <>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{
+                  fontSize: 'clamp(2.2rem,5vw,2.8rem)', fontWeight: 900,
+                  fontFamily: 'Sora,sans-serif',
+                  color: highlighted ? '#ffffff' : EC.navy,
+                  lineHeight: 1,
+                  letterSpacing: '-.03em',
+                }}>
+                  {formatPrice(priceHt)}
                 </span>
-              )}
-              {priceTtc > 0 && (
-                <div style={{ color: highlighted ? '#cfcac3' : EC.muted, fontSize: '.76rem', marginTop: 4 }}>
-                  soit <Money amount={priceTtc} showTaxType="TTC" /> (TVA 19%) · 0 DT installation
-                </div>
-              )}
-            </div>
+                <span style={{
+                  fontSize: '.78rem', fontWeight: 600,
+                  color: highlighted ? 'rgba(255,255,255,.55)' : EC.muted,
+                  textTransform: 'uppercase', letterSpacing: '.04em',
+                }}>
+                  HT{period ? ` ${period}` : ''}
+                </span>
+              </div>
+              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  backgroundColor: highlighted ? 'rgba(47,190,143,.2)' : 'rgba(47,190,143,.1)',
+                  color: highlighted ? '#6ee7b7' : '#047857',
+                  fontSize: '.7rem', fontWeight: 700,
+                  padding: '3px 10px', borderRadius: 100,
+                }}>
+                  ✓ 1er mois gratuit
+                </span>
+                <span style={{ color: highlighted ? 'rgba(255,255,255,.4)' : EC.muted, fontSize: '.7rem' }}>
+                  · Sans engagement
+                </span>
+              </div>
+            </>
           )}
         </div>
-        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.5rem 0', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
+
+        {/* Feature list */}
+        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.75rem 0', display: 'flex', flexDirection: 'column', gap: 11, flex: 1 }}>
           {features.map((f, i) => (
-            <li key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-              <span className="material-symbols-outlined" style={{ color: highlighted ? EC.cobaltDim : EC.cobalt, fontSize: 18, marginTop: 2, flexShrink: 0 }}>check_circle</span>
-              <span style={{ color: highlighted ? '#cfcac3' : (dark ? '#e6e4df' : EC.muted), fontSize: '.86rem' }}>{f}</span>
+            <li key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+              <span style={{
+                flexShrink: 0, marginTop: 2,
+                width: 18, height: 18, borderRadius: '50%',
+                backgroundColor: highlighted ? 'rgba(249,93,0,.25)' : (dark ? 'rgba(249,93,0,.18)' : '#fff3ea'),
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <span className="material-symbols-outlined" style={{
+                  color: highlighted ? '#ffb599' : EC.cobalt,
+                  fontSize: 13, fontVariationSettings: "'FILL' 1",
+                }}>check</span>
+              </span>
+              <span style={{
+                color: highlighted ? 'rgba(255,255,255,.8)' : (dark ? '#d6d3ce' : '#44474d'),
+                fontSize: '.84rem', lineHeight: 1.5,
+              }}>
+                {f}
+              </span>
             </li>
           ))}
         </ul>
-        <div className="d-flex flex-column gap-2">
+
+        {/* CTA */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {onCtaClick ? (
             <button
               type="button"
               onClick={onCtaClick}
               style={{
-                display: 'block', width: '100%', textAlign: 'center', fontWeight: 700, fontSize: '.9rem',
-                backgroundColor: highlighted ? EC.cobalt : '#100f0d',
+                width: '100%', textAlign: 'center', fontWeight: 700, fontSize: '.92rem',
+                fontFamily: 'Sora,sans-serif',
+                background: highlighted
+                  ? `linear-gradient(135deg, #f95d00 0%, #c94800 100%)`
+                  : (dark ? '#1f1d1a' : '#100f0d'),
                 color: '#ffffff',
                 border: 'none',
-                borderRadius: 12, padding: '12px 0', cursor: 'pointer',
-                transition: 'all .25s',
+                borderRadius: 14, padding: '13px 0', cursor: 'pointer',
+                boxShadow: highlighted ? '0 4px 20px rgba(249,93,0,.4)' : 'none',
+                transition: 'all .22s',
+                letterSpacing: '.01em',
               }}
             >
               {cta}
             </button>
           ) : (
             <Link to={ctaTo} style={{
-              display: 'block', textAlign: 'center', textDecoration: 'none', fontWeight: 700, fontSize: '.9rem',
-              backgroundColor: highlighted ? EC.cobalt : 'transparent',
+              display: 'block', textAlign: 'center', textDecoration: 'none',
+              fontWeight: 700, fontSize: '.92rem', fontFamily: 'Sora,sans-serif',
+              background: highlighted
+                ? `linear-gradient(135deg, #f95d00 0%, #c94800 100%)`
+                : 'transparent',
               color: highlighted ? '#ffffff' : EC.cobalt,
               border: highlighted ? 'none' : `2px solid ${EC.cobalt}`,
-              borderRadius: 12, padding: '12px 0',
-              transition: 'all .25s',
+              borderRadius: 14, padding: '13px 0',
+              boxShadow: highlighted ? '0 4px 20px rgba(249,93,0,.4)' : 'none',
+              transition: 'all .22s',
+              letterSpacing: '.01em',
             }}>
               {cta}
             </Link>
@@ -252,16 +334,17 @@ function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceL
               type="button"
               onClick={onInspect}
               style={{
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                 width: '100%', background: 'transparent', border: 'none', cursor: 'pointer',
-                padding: '6px 0 0', fontSize: '.8rem', fontWeight: 700,
-                color: isInspected ? EC.cobalt : (highlighted ? '#ffb599' : EC.muted),
+                padding: '4px 0', fontSize: '.78rem', fontWeight: 600,
+                color: isInspected ? EC.cobalt : (highlighted ? 'rgba(255,255,255,.45)' : EC.muted),
+                transition: 'color .2s',
               }}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
                 {isInspected ? 'expand_less' : 'info'}
               </span>
-              {isInspected ? 'Masquer les détails' : 'Voir les détails & comparer'}
+              {isInspected ? 'Masquer les détails' : 'Voir les détails'}
             </button>
           )}
         </div>
@@ -835,14 +918,16 @@ export default function Landing({ session }) {
     {
       key: 'essentiel',
       badge: 'Gestion complète',
-      trialBadge: '1er mois gratuit',
       title: PLANS.essentiel.name,
       priceHt: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ht : PLANS.essentiel.prix_mensuel_ht,
-      priceTtc: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ttc : PLANS.essentiel.prix_mensuel_ttc,
       period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
       desc: PLANS.essentiel.tagline,
-      features: PLANS.essentiel.features,
-      cta: 'Essayer Essentiel (1er mois gratuit)',
+      features: [
+        'Réservations, Plan 2D & Check-in QR',
+        'Membres, Abonnements & Finance',
+        'Formations & Rapports standards',
+      ],
+      cta: 'Essayer gratuitement',
       ctaTo: `/espaces-partenaires?pack=essentiel&cycle=${pricingCycle}`,
       onInspect: () => setInspectedLandingPack((prev) => (prev === 'essentiel' ? null : 'essentiel')),
       isInspected: inspectedLandingPack === 'essentiel',
@@ -851,14 +936,16 @@ export default function Landing({ session }) {
     {
       key: 'pro',
       badge: 'Recommandé',
-      trialBadge: '1er mois gratuit',
       title: PLANS.pro.name,
       priceHt: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ht : PLANS.pro.prix_mensuel_ht,
-      priceTtc: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ttc : PLANS.pro.prix_mensuel_ttc,
       period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
       desc: PLANS.pro.tagline,
-      features: PLANS.pro.features,
-      cta: 'Choisir le Pack Pro (Recommandé)',
+      features: [
+        'Tout le pack Essentiel inclus',
+        'Mise en avant permanente Landing Page',
+        'Badge Recommandé + Support prioritaire',
+      ],
+      cta: 'Choisir Pro',
       ctaTo: `/espaces-partenaires?pack=pro&cycle=${pricingCycle}`,
       onInspect: () => setInspectedLandingPack((prev) => (prev === 'pro' ? null : 'pro')),
       isInspected: inspectedLandingPack === 'pro',
@@ -867,13 +954,16 @@ export default function Landing({ session }) {
     {
       key: 'premium_custom',
       badge: 'À la carte',
-      trialBadge: 'Grands espaces',
       title: PLANS.premium_custom.name,
       customPriceLabel: 'Sur devis',
       period: '',
       desc: PLANS.premium_custom.tagline,
-      features: PLANS.premium_custom.features,
-      cta: 'Simuler mon pack sur mesure',
+      features: [
+        'Brique Landing Page (10j / 20j / 30j)',
+        'Sponsoring Facebook & Instagram',
+        'Module Réservation seul (fixe ou commission)',
+      ],
+      cta: 'Simuler mon devis',
       ctaTo: '#premium-simulator',
       onCtaClick: () => {
         const el = document.getElementById('premium-simulator');

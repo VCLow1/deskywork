@@ -12,6 +12,7 @@ import {
   nextSteps,
 } from '../../config/packUi';
 import Money from '../common/Money';
+import { formatPrice } from '../../utils/format';
 
 const DETAIL_TABS = [
   { key: 'overview', label: 'Ce qui est inclus', icon: 'check_circle' },
@@ -189,7 +190,7 @@ export default function PackDetailPanel({
                   À la carte / Sur devis
                 </p>
                 <p className="text-xs text-stone-600 mt-1">
-                  Briques dès <strong>70,000 DT HT</strong> · Remise groupée <strong>-10% à -15%</strong>
+                  Briques dès <strong>70 DT HT</strong> · Remise groupée <strong>-10% à -15%</strong>
                 </p>
               </div>
             ) : (
@@ -199,7 +200,7 @@ export default function PackDetailPanel({
                     className="font-sora font-extrabold text-2xl sm:text-3xl"
                     style={{ color: isPro ? '#ff8a3d' : '#f95d00' }}
                   >
-                    <Money amount={priceHt} showTaxType="HT" />
+                    {formatPrice(priceHt, { showTaxType: 'HT' })}
                   </span>
                   <span className="text-xs font-semibold" style={{ color: isPro ? 'rgba(255,255,255,0.72)' : '#78716c' }}>
                     / {isQuarterly ? 'trimestre' : 'mois'}
@@ -213,7 +214,7 @@ export default function PackDetailPanel({
                 </div>
                 {isQuarterly && savings.amount > 0 && (
                   <p className="text-xs font-bold text-emerald-500 pt-1">
-                    ✓ Vous économisez <Money amount={savings.amount} showTaxType="HT" /> par trimestre
+                    ✓ Vous économisez {formatPrice(savings.amount, { showTaxType: 'HT' })} par trimestre
                   </p>
                 )}
               </div>

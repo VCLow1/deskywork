@@ -4,6 +4,7 @@ import { SAAS_PACKS } from '../../constants/saasPacks';
 import { PLANS, normalizePlanCode } from '../../config/plans';
 import { PACK_LIMITS } from '../../config/packUi';
 import Money from '../common/Money';
+import { formatPrice } from '../../utils/format';
 import PackDetailPanel from '../packs/PackDetailPanel';
 import { evaluatePasswordStrength, isEstablishmentRole } from '../../constants/registrationRoles';
 
@@ -206,8 +207,7 @@ export default function RoleRegistrationFields({
                       {isCustomPack ? (
                         <span>Sur devis / À la carte</span>
                       ) : (
-                        <>
-                          <Money amount={pack.price} showTaxType="HT" />{' '}
+                          <>{formatPrice(pack.price, { showTaxType: 'HT' })}{' '}
                           <span className="text-[10px] font-normal text-slate-500">/mois</span>
                         </>
                       )}
