@@ -1,7 +1,10 @@
 // components/auth/RoleRegistrationFields.jsx — Formulaire dynamique selon l'un des 5 rôles DeskyWork
 import React, { useState } from 'react';
 import { SAAS_PACKS } from '../../constants/saasPacks';
-import { formatDT } from '../../utils/format';
+import { PLANS, normalizePlanCode } from '../../config/plans';
+import { PACK_LIMITS } from '../../config/packUi';
+import Money from '../common/Money';
+import PackDetailPanel from '../packs/PackDetailPanel';
 import { evaluatePasswordStrength, isEstablishmentRole } from '../../constants/registrationRoles';
 
 const TUNISIA_CITIES = [
@@ -20,6 +23,7 @@ export default function RoleRegistrationFields({
 }) {
   const [showPwd, setShowPwd] = useState(false);
   const [copiedPwd, setCopiedPwd] = useState(false);
+  const [showPackDetails, setShowPackDetails] = useState(false);
 
   const isEstab = isEstablishmentRole(role);
   const isTrainer = role === 'TRAINER';
@@ -138,25 +142,35 @@ export default function RoleRegistrationFields({
             />
           </div>
 
-          {/* Choix du Pack indicatif (D6) */}
-          <div className="space-y-2">
+          {/* Choix du Pack indicatif + aperçu détaillé fluide */}
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-on-surface">
-                Pack SaaS indicatif *
+                Offre DeskyWork souhaitée *
               </span>
               {(() => {
-                const chosen = SAAS_PACKS.find((p) => p.id === (values.pack_saas || 'standard'));
-                return chosen ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#f95d00]/12 border border-[#f95d00]/30 px-2.5 py-0.5 text-[11px] font-bold text-[#c2410c] transition-all duration-200">
-                    <span className="material-symbols-outlined text-[13px] text-[#f95d00]">check_circle</span>
-                    Choisi : {chosen.title}
-                  </span>
-                ) : null;
+                const chosenKey = normalizePlanCode(values.pack_saas || 'pro');
+                const chosen = PLANS[chosenKey] || PLANS.pro;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setShowPackDetails((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#f95d00]/12 border border-[#f95d00]/30 px-2.5 py-0.5 text-[11px] font-bold text-[#c2410c] cursor-pointer hover:bg-[#f95d00]/20 transition"
+                  >
+                    <span className="material-symbols-outlined text-[13px] text-[#f95d00]">
+                      {showPackDetails ? 'expand_less' : 'info'}
+                    </span>
+                    {showPackDetails ? `Masquer détails (${chosen.name})` : `Détails du Pack ${chosen.name}`}
+                  </button>
+                );
               })()}
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {SAAS_PACKS.map((pack) => {
-                const active = (values.pack_saas || 'standard') === pack.id;
+                const chosenKey = normalizePlanCode(values.pack_saas || 'pro');
+                const active = chosenKey === pack.id;
+                const isCustomPack = pack.id === 'premium_custom';
                 return (
                   <button
                     key={pack.id}
@@ -165,8 +179,8 @@ export default function RoleRegistrationFields({
                     onClick={() => setField('pack_saas', pack.id)}
                     className={`relative rounded-xl border-2 p-3 text-left transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
                       active
-                        ? 'border-[#f95d00] bg-gradient-to-br from-[#fff3e8] via-white to-[#fff9f3] shadow-md shadow-[#f95d00]/15 -translate-y-0.5 scale-[1.02]'
-                        : 'border-slate-200 bg-white/80 opacity-80 hover:opacity-100 hover:border-[#f95d00]/45 hover:-translate-y-0.5'
+                        ? 'border-[#f95d00] bg-gradient-to-br from-[#fff3e8] via-white to-[#fff9f3] shadow-md shadow-[#f95d00]/15 -translate-y-0.5'
+                        : 'border-slate-200 bg-white/85 opacity-85 hover:opacity-100 hover:border-[#f95d00]/45'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1.5">
@@ -184,25 +198,60 @@ export default function RoleRegistrationFields({
                       </div>
                       {pack.badge && (
                         <span className="rounded-full bg-[#f95d00] px-1.5 py-0.5 text-[9px] font-bold text-white shrink-0">
-                          Top
+                          {pack.badge}
                         </span>
                       )}
                     </div>
                     <div className="text-xs font-extrabold text-[#f95d00] mt-1.5">
-                      {formatDT(pack.price)} <span className="text-[10px] font-normal text-slate-500">/mois HT</span>
+                      {isCustomPack ? (
+                        <span>Sur devis / À la carte</span>
+                      ) : (
+                        <>
+                          <Money amount={pack.price} showTaxType="HT" />{' '}
+                          <span className="text-[10px] font-normal text-slate-500">/mois</span>
+                        </>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 line-clamp-1">
-                      {pack.features[0]}
+                      {pack.desc || pack.features[0]}
                     </div>
-                    {active && (
-                      <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-[#f95d00] px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                        Sélectionné
-                      </div>
-                    )}
                   </button>
                 );
               })}
             </div>
+
+            {/* Résumé immédiat sous les cartes (capacités + garantie) */}
+            {(() => {
+              const chosenKey = normalizePlanCode(values.pack_saas || 'pro');
+              const chosen = PLANS[chosenKey] || PLANS.pro;
+              const lims = PACK_LIMITS(chosenKey);
+              return (
+                <div className="rounded-xl bg-white border border-orange-200/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-slate-700">
+                    {lims.map((l) => (
+                      <span key={l.label} className="inline-flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 15 }}>{l.icon}</span>
+                        <strong>{l.value}</strong> {l.label.toLowerCase()}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-emerald-700 font-semibold">
+                    {chosenKey === 'premium_custom'
+                      ? 'Briques dès 70 DT HT · 0 DT engagement'
+                      : `1er mois gratuit · 0 DT installation (${chosen.name})`}
+                  </span>
+                </div>
+              );
+            })()}
+
+            {showPackDetails && (
+              <PackDetailPanel
+                planKey={normalizePlanCode(values.pack_saas || 'pro')}
+                billingCycle="monthly"
+                onPlanChange={(k) => setField('pack_saas', k)}
+                compact
+              />
+            )}
           </div>
 
           {/* Case optionnelle mode Mixte */}

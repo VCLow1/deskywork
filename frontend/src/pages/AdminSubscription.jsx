@@ -1,15 +1,18 @@
 // pages/AdminSubscription.jsx — Paramètres > Mon abonnement DESKYWORK - VC LOW
-// Affiche l'offre active (Essentiel 79/210, Pro 149/390 ou briques Premium Sur Devis avec compte à rebours),
-// le compteur transparent de commission 10% si actif, les devis/factures VC LOW en PDF
-// et un comparateur + simulateur d'évolution.
+// UX fluide : carte synthèse offre active, comptes à rebours briques, sélecteur comparatif
+// avec panneau détaillé interactif (PackDetailPanel), modale de confirmation avec note,
+// historique des demandes et factures/devis VC LOW en PDF.
 import React, { useEffect, useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import PortalLayout from '../components/layout/PortalLayout';
 import { useSessionUser } from '../hooks/useSessionUser';
 import { tenantAdminApi } from '../services/api';
 import { formatDateDMY } from '../utils/format';
 import Money from '../components/common/Money';
+import PackDetailPanel from '../components/packs/PackDetailPanel';
 import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
 import { PLANS, SUBSCRIPTION_STATUS_LABELS } from '../config/plans';
+import { quarterlySavings } from '../config/packUi';
 
 function Gauge({ label, used, max, icon }) {
   const unlimited = max === null || max === undefined || Number(max) >= 9999;
@@ -59,6 +62,9 @@ export default function AdminSubscription({ session, embedded = false }) {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [billingCycle, setBillingCycle] = useState('monthly');
+  const [inspectedPack, setInspectedPack] = useState(null); // Pack sélectionné pour voir ses détails complets
+  const [confirmPack, setConfirmPack] = useState(null);     // Modale confirmation avec message optionnel
+  const [upgradeNote, setUpgradeNote] = useState('');
   const [requestingPack, setRequestingPack] = useState(null);
   const [showCustomSimulator, setShowCustomSimulator] = useState(false);
 
@@ -68,6 +74,9 @@ export default function AdminSubscription({ session, embedded = false }) {
     try {
       const res = await tenantAdminApi.getSubscription();
       setData(res);
+      if (res?.entitlements?.billing_cycle === 'quarterly') {
+        setBillingCycle('quarterly');
+      }
     } catch (e) {
       setError(e.message || 'Erreur lors du chargement de votre abonnement.');
     } finally {
@@ -79,16 +88,20 @@ export default function AdminSubscription({ session, embedded = false }) {
     loadSub();
   }, []);
 
-  const handleRequestUpgrade = async (packKey) => {
-    setRequestingPack(packKey);
+  const handleConfirmUpgrade = async () => {
+    if (!confirmPack) return;
+    setRequestingPack(confirmPack);
     setError('');
     setMsg('');
     try {
       const res = await tenantAdminApi.requestPackUpgrade({
-        target_pack: packKey,
+        target_pack: confirmPack,
         billing_cycle: billingCycle,
+        note: upgradeNote.trim(),
       });
       setMsg(res.message);
+      setConfirmPack(null);
+      setUpgradeNote('');
       await loadSub();
     } catch (err) {
       setError(err.message);
@@ -103,6 +116,7 @@ export default function AdminSubscription({ session, embedded = false }) {
   const subStatus = entitlements?.subscription_status || 'active';
   const invoices = data?.invoices || [];
   const quotesInvoices = data?.quotes_invoices || [];
+  const upgradeRequests = data?.tenant?.upgrade_requests || [];
   const commissionSummary = data?.commission_summary || null;
 
   const content = (
@@ -111,7 +125,7 @@ export default function AdminSubscription({ session, embedded = false }) {
         <div className="mb-6">
           <h1 className="font-sora font-bold text-2xl sm:text-3xl text-primary">Mon abonnement DESKYWORK</h1>
           <p className="text-sm text-on-surface-variant">
-            Consultez votre offre active VC LOW, vos briques en cours, vos factures éditeur et vos options d&apos;évolution.
+            Consultez votre offre active VC LOW, comparez les modules et basculez d&apos;offre en toute fluidité.
           </p>
         </div>
       )}
@@ -165,16 +179,25 @@ export default function AdminSubscription({ session, embedded = false }) {
                 )}
               </div>
 
-              <div className="text-left sm:text-right text-xs text-on-surface-variant space-y-1">
-                <p>Frais d&apos;installation : <strong className="text-emerald-700">Gratuit (0,000 DT)</strong></p>
-                <p>Engagement : <strong className="text-[#100f0d]">Sans engagement</strong></p>
+              <div className="flex flex-col sm:items-end gap-2 text-xs text-on-surface-variant">
+                <p>Frais d&apos;installation : <strong className="text-emerald-700">Gratuit (0,000 DT)</strong> · <strong>Sans engagement</strong></p>
                 {entitlements?.featured_until && (
                   <p>Mise en avant jusqu&apos;au : <strong className="text-[#f95d00]">{formatDateDMY(entitlements.featured_until)}</strong></p>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setInspectedPack((prev) => (prev === activePlanCode ? null : activePlanCode))}
+                  className="px-3.5 py-1.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-[#100f0d] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 16 }}>
+                    {inspectedPack === activePlanCode ? 'expand_less' : 'visibility'}
+                  </span>
+                  {inspectedPack === activePlanCode ? 'Masquer les droits inclus' : 'Voir tous les droits de mon offre'}
+                </button>
               </div>
             </div>
 
-            {/* Détail des briques actives (mode Premium Sur Devis ou briques additionnelles) */}
+            {/* Détail des briques actives */}
             {(entitlements?.active_addons?.length > 0 || activePlanCode === 'premium_custom') && (
               <div className="pt-4 border-t border-outline-variant/15 space-y-3">
                 <h3 className="font-sora font-bold text-sm text-[#100f0d] flex items-center gap-2">
@@ -251,18 +274,36 @@ export default function AdminSubscription({ session, embedded = false }) {
             </div>
           </div>
 
-          {/* 2. Grille officielle des 3 offres VC LOW */}
+          {/* Suivi des demandes en cours */}
+          {upgradeRequests.length > 0 && (
+            <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-sora font-bold text-sm text-[#100f0d] flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 18 }}>pending_actions</span>
+                  Dernière demande d&apos;évolution : {upgradeRequests[0].target_label}
+                </p>
+                <p className="text-xs text-stone-700">
+                  Référence <strong>{upgradeRequests[0].id}</strong> · Envoyée le {formatDateDMY(upgradeRequests[0].created_at)} · Statut :{' '}
+                  <strong className="uppercase text-[#f95d00]">{upgradeRequests[0].statut}</strong>
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* 2. Grille interactive des 3 offres VC LOW */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-sora font-bold text-lg text-[#100f0d]">Offres DESKYWORK — Grille VC LOW</h2>
-                <p className="text-xs text-on-surface-variant">Prix affichés en HT (TVA 19%) · 1er mois d&apos;essai gratuit sur Essentiel &amp; Pro · 0 DT installation.</p>
+                <h2 className="font-sora font-bold text-lg text-[#100f0d]">Comparer les offres &amp; évoluer</h2>
+                <p className="text-xs text-on-surface-variant">
+                  Cliquez sur « Explorer en détail » pour consulter tous les modules, l&apos;échéancier et les économies avant de confirmer.
+                </p>
               </div>
               <div className="inline-flex rounded-full p-1 bg-surface-container-low border border-outline-variant/20">
                 <button
                   type="button"
                   onClick={() => setBillingCycle('monthly')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
                     billingCycle === 'monthly' ? 'bg-[#f95d00] text-white' : 'text-on-surface-variant'
                   }`}
                 >
@@ -271,11 +312,11 @@ export default function AdminSubscription({ session, embedded = false }) {
                 <button
                   type="button"
                   onClick={() => setBillingCycle('quarterly')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
                     billingCycle === 'quarterly' ? 'bg-[#f95d00] text-white' : 'text-on-surface-variant'
                   }`}
                 >
-                  Trimestriel (Économisez)
+                  Trimestriel (-11% à -13%)
                 </button>
               </div>
             </div>
@@ -284,16 +325,20 @@ export default function AdminSubscription({ session, embedded = false }) {
               {[PLANS.essentiel, PLANS.pro, PLANS.premium_custom].map((p) => {
                 const isCurrent = p.key === activePlanCode;
                 const isCustom = p.key === 'premium_custom';
+                const isInspected = inspectedPack === p.key;
                 const priceHt = billingCycle === 'quarterly' ? p.prix_trimestriel_ht : p.prix_mensuel_ht;
+                const sav = quarterlySavings(p.key);
                 return (
                   <div
                     key={p.key}
-                    className={`rounded-3xl p-5 border flex flex-col justify-between transition ${
-                      p.highlighted
-                        ? 'bg-surface-container-lowest border-2 border-[#f95d00] ring-2 ring-[#f95d00]/15'
-                        : isCurrent
-                          ? 'bg-surface-container-lowest border-[#100f0d]'
-                          : 'bg-surface-container-lowest border-outline-variant/20'
+                    className={`rounded-3xl p-5 border flex flex-col justify-between transition-all ${
+                      isInspected
+                        ? 'bg-surface-container-lowest border-2 border-[#f95d00] ring-4 ring-[#f95d00]/15'
+                        : p.highlighted
+                          ? 'bg-surface-container-lowest border-2 border-[#f95d00]'
+                          : isCurrent
+                            ? 'bg-surface-container-lowest border-[#100f0d]'
+                            : 'bg-surface-container-lowest border-outline-variant/20'
                     }`}
                   >
                     <div>
@@ -305,6 +350,8 @@ export default function AdminSubscription({ session, embedded = false }) {
                           <span className="px-2.5 py-0.5 rounded-full bg-[#f95d00] text-white text-xs font-bold">{p.badge}</span>
                         ) : null}
                       </div>
+
+                      <p className="text-xs text-on-surface-variant mb-3">{p.tagline}</p>
 
                       <div className="mb-4">
                         {isCustom ? (
@@ -321,6 +368,9 @@ export default function AdminSubscription({ session, embedded = false }) {
                             </p>
                             <p className="text-xs text-on-surface-variant mt-0.5">
                               soit <Money amount={billingCycle === 'quarterly' ? p.prix_trimestriel_ttc : p.prix_mensuel_ttc} showTaxType="TTC" />
+                              {billingCycle === 'quarterly' && sav.amount > 0 && (
+                                <span className="ml-1.5 text-emerald-700 font-bold">(-{sav.pct}%)</span>
+                              )}
                             </p>
                           </div>
                         )}
@@ -338,30 +388,79 @@ export default function AdminSubscription({ session, embedded = false }) {
                       </ul>
                     </div>
 
-                    {isCustom ? (
+                    <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => setShowCustomSimulator((v) => !v)}
-                        style={{ backgroundColor: '#100f0d', color: '#ffffff' }}
-                        className="w-full py-2.5 rounded-xl font-bold text-xs sm:text-sm hover:opacity-95"
+                        onClick={() => setInspectedPack((prev) => (prev === p.key ? null : p.key))}
+                        className="w-full py-2 rounded-xl border border-outline-variant/25 bg-surface-container-low/70 hover:bg-surface-container text-xs font-bold text-[#100f0d] cursor-pointer inline-flex items-center justify-center gap-1.5"
                       >
-                        {showCustomSimulator ? 'Masquer le simulateur' : 'Composer un devis sur mesure'}
+                        <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 16 }}>
+                          {isInspected ? 'expand_less' : 'info'}
+                        </span>
+                        {isInspected ? 'Masquer les détails' : 'Explorer en détail'}
                       </button>
-                    ) : !isCurrent ? (
-                      <button
-                        type="button"
-                        disabled={requestingPack === p.key}
-                        onClick={() => handleRequestUpgrade(p.key)}
-                        style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
-                        className="w-full py-2.5 rounded-xl font-bold text-xs sm:text-sm hover:opacity-95 disabled:opacity-50"
-                      >
-                        {requestingPack === p.key ? 'Envoi…' : `Demander le Pack ${p.name}`}
-                      </button>
-                    ) : null}
+
+                      {isCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomSimulator((v) => !v)}
+                          style={{ backgroundColor: '#100f0d', color: '#ffffff' }}
+                          className="w-full py-2.5 rounded-xl font-bold text-xs sm:text-sm hover:opacity-95 cursor-pointer"
+                        >
+                          {showCustomSimulator ? 'Masquer le simulateur' : 'Composer un devis sur mesure'}
+                        </button>
+                      ) : !isCurrent ? (
+                        <button
+                          type="button"
+                          disabled={requestingPack === p.key}
+                          onClick={() => setConfirmPack(p.key)}
+                          style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+                          className="w-full py-2.5 rounded-xl font-bold text-xs sm:text-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                        >
+                          Passer au Pack {p.name}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}
             </div>
+
+            {/* Panneau détaillé fluide après clic sur "Explorer en détail" */}
+            {inspectedPack && (
+              <div className="pt-2">
+                <PackDetailPanel
+                  planKey={inspectedPack}
+                  billingCycle={billingCycle}
+                  onBillingCycleChange={setBillingCycle}
+                  onPlanChange={setInspectedPack}
+                  compact
+                  continueLabel={
+                    inspectedPack === 'premium_custom'
+                      ? 'Ouvrir le simulateur à la carte'
+                      : inspectedPack === activePlanCode
+                        ? undefined
+                        : `Demander le Pack ${PLANS[inspectedPack]?.name}`
+                  }
+                  onContinue={
+                    inspectedPack === 'premium_custom'
+                      ? () => setShowCustomSimulator(true)
+                      : inspectedPack === activePlanCode
+                        ? null
+                        : () => setConfirmPack(inspectedPack)
+                  }
+                  secondaryAction={
+                    <button
+                      type="button"
+                      onClick={() => setInspectedPack(null)}
+                      className="px-4 py-2.5 rounded-xl border border-stone-200 text-xs font-bold text-stone-600 hover:bg-stone-50 cursor-pointer"
+                    >
+                      Fermer l&apos;aperçu
+                    </button>
+                  }
+                />
+              </div>
+            )}
 
             {showCustomSimulator && (
               <div className="pt-2">
@@ -416,7 +515,7 @@ export default function AdminSubscription({ session, embedded = false }) {
                         <button
                           type="button"
                           onClick={() => tenantAdminApi.downloadDeskyInvoicePdf(q.id || q.numero)}
-                          className="px-3 py-1.5 rounded-xl bg-surface-container-low text-xs font-semibold hover:bg-surface-container inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl bg-surface-container-low text-xs font-semibold hover:bg-surface-container inline-flex items-center gap-1 cursor-pointer"
                         >
                           <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
                           PDF
@@ -448,7 +547,7 @@ export default function AdminSubscription({ session, embedded = false }) {
                         <button
                           type="button"
                           onClick={() => tenantAdminApi.downloadDeskyInvoicePdf(inv.id)}
-                          className="px-3 py-1.5 rounded-xl bg-surface-container-low text-xs font-semibold hover:bg-surface-container inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl bg-surface-container-low text-xs font-semibold hover:bg-surface-container inline-flex items-center gap-1 cursor-pointer"
                         >
                           <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
                           PDF
@@ -461,6 +560,91 @@ export default function AdminSubscription({ session, embedded = false }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modale fluide de confirmation de changement d'offre */}
+      {typeof document !== 'undefined' && confirmPack && createPortal(
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'rgba(16,15,13,0.6)' }}
+          onClick={() => setConfirmPack(null)}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#f95d00]/12 text-[#f95d00] text-xs font-bold uppercase">
+                  Confirmation
+                </span>
+                <h3 className="font-sora font-bold text-xl text-[#100f0d] mt-1">
+                  Passer au Pack {PLANS[confirmPack]?.name}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setConfirmPack(null)} className="text-stone-400 hover:text-stone-700 cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#f6f4f1] space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span>Périodicité sélectionnée</span>
+                <strong className="text-[#100f0d]">{billingCycle === 'quarterly' ? 'Trimestriel' : 'Mensuel'}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Montant HT</span>
+                <strong className="text-[#f95d00]">
+                  <Money
+                    amount={billingCycle === 'quarterly' ? PLANS[confirmPack]?.prix_trimestriel_ht : PLANS[confirmPack]?.prix_mensuel_ht}
+                    showTaxType="HT"
+                  />
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Montant TTC (TVA 19%)</span>
+                <strong>
+                  <Money
+                    amount={billingCycle === 'quarterly' ? PLANS[confirmPack]?.prix_trimestriel_ttc : PLANS[confirmPack]?.prix_mensuel_ttc}
+                    showTaxType="TTC"
+                  />
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-700 mb-1">
+                Précision pour l&apos;équipe VC LOW (optionnel)
+              </label>
+              <textarea
+                rows={2}
+                value={upgradeNote}
+                onChange={(e) => setUpgradeNote(e.target.value)}
+                placeholder="Ex : souhait d'activation immédiate ou question sur la facturation…"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-xs focus:outline-none focus:border-[#f95d00]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmPack(null)}
+                className="px-4 py-2.5 rounded-xl border border-stone-300 text-xs font-bold text-stone-700 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(requestingPack)}
+                onClick={handleConfirmUpgrade}
+                style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {requestingPack ? 'Envoi…' : 'Envoyer la demande de changement'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

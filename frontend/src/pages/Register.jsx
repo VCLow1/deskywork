@@ -14,6 +14,7 @@ import {
   generateStrongPassword,
   savePendingOAuthRole,
 } from '../constants/registrationRoles';
+import { normalizePlanCode } from '../config/plans';
 
 const GoogleIcon = () => (
   <svg width="18" height="18" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -38,7 +39,7 @@ const INITIAL_VALUES = {
   ville: 'Tunis',
   adresse: '',
   nb_espaces: 5,
-  pack_saas: 'standard',
+  pack_saas: 'pro',
   mixte: false,
 };
 
@@ -58,10 +59,14 @@ export default function Register() {
   const [searchParams] = useSearchParams();
 
   const initialRole = resolveInitialRole(searchParams);
+  const rawPackParam = searchParams.get('pack');
   const [selectedRole, setSelectedRole] = useState(initialRole);
   const [step, setStep] = useState(initialRole ? 2 : 1);
 
-  const [values, setValues] = useState(INITIAL_VALUES);
+  const [values, setValues] = useState(() => ({
+    ...INITIAL_VALUES,
+    pack_saas: rawPackParam ? normalizePlanCode(rawPackParam) : 'pro',
+  }));
   const [password, setPassword] = useState(() => generateStrongPassword(14));
 
   const [loading, setLoading] = useState(false);

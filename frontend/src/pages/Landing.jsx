@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { guestApi } from '../services/api';
 import { API_URL } from '../services/api';
 import Navbar from '../components/layout/Navbar';
@@ -11,6 +11,7 @@ import { SPACE_TYPES, SPACE_TYPE_LABELS, EQUIPMENTS } from '../constants/spaceTy
 import { SAAS_PACKS } from '../constants/saasPacks';
 import { PLANS } from '../config/plans';
 import Money from '../components/common/Money';
+import PackDetailPanel from '../components/packs/PackDetailPanel';
 import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
 import { formatDT, formatDateTunis, formatTimeTunis } from '../utils/format';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
@@ -123,7 +124,7 @@ function FeatureCard({ icon, title, desc, dark }) {
 }
 
 /* ─── Pricing Card ─── */
-function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceLabel, period, desc, features, highlighted, cta, ctaTo, onCtaClick, dark }) {
+function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceLabel, period, desc, features, highlighted, cta, ctaTo, onCtaClick, onInspect, isInspected, dark }) {
   const [hov, setHov] = useState(false);
   const EC = getThemeColors(dark);
   return (
@@ -138,9 +139,13 @@ function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceL
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
-          border: highlighted ? `2px solid ${EC.cobalt}` : `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
-          boxShadow: hov
-            ? '0 16px 48px rgba(249,93,0,.2)'
+          border: isInspected
+            ? `2.5px solid ${EC.cobalt}`
+            : highlighted
+              ? `2px solid ${EC.cobalt}`
+              : `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
+          boxShadow: hov || isInspected
+            ? '0 16px 48px rgba(249,93,0,.22)'
             : highlighted
               ? (dark ? '0 8px 32px rgba(249,93,0,.25)' : '0 12px 36px rgba(249,93,0,.18)')
               : (dark ? '0 2px 10px rgba(0,0,0,.3)' : '0 2px 8px rgba(0,13,35,.04)'),
@@ -206,7 +211,7 @@ function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceL
             </div>
           )}
         </div>
-        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.75rem 0', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
+        <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1.5rem 0', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
           {features.map((f, i) => (
             <li key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <span className="material-symbols-outlined" style={{ color: highlighted ? EC.cobaltDim : EC.cobalt, fontSize: 18, marginTop: 2, flexShrink: 0 }}>check_circle</span>
@@ -214,33 +219,52 @@ function PricingCard({ badge, trialBadge, title, priceHt, priceTtc, customPriceL
             </li>
           ))}
         </ul>
-        {onCtaClick ? (
-          <button
-            type="button"
-            onClick={onCtaClick}
-            style={{
-              display: 'block', width: '100%', textAlign: 'center', fontWeight: 700, fontSize: '.9rem',
-              backgroundColor: highlighted ? EC.cobalt : '#100f0d',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 12, padding: '12px 0', cursor: 'pointer',
+        <div className="d-flex flex-column gap-2">
+          {onCtaClick ? (
+            <button
+              type="button"
+              onClick={onCtaClick}
+              style={{
+                display: 'block', width: '100%', textAlign: 'center', fontWeight: 700, fontSize: '.9rem',
+                backgroundColor: highlighted ? EC.cobalt : '#100f0d',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 12, padding: '12px 0', cursor: 'pointer',
+                transition: 'all .25s',
+              }}
+            >
+              {cta}
+            </button>
+          ) : (
+            <Link to={ctaTo} style={{
+              display: 'block', textAlign: 'center', textDecoration: 'none', fontWeight: 700, fontSize: '.9rem',
+              backgroundColor: highlighted ? EC.cobalt : 'transparent',
+              color: highlighted ? '#ffffff' : EC.cobalt,
+              border: highlighted ? 'none' : `2px solid ${EC.cobalt}`,
+              borderRadius: 12, padding: '12px 0',
               transition: 'all .25s',
-            }}
-          >
-            {cta}
-          </button>
-        ) : (
-          <Link to={ctaTo} style={{
-            display: 'block', textAlign: 'center', textDecoration: 'none', fontWeight: 700, fontSize: '.9rem',
-            backgroundColor: highlighted ? EC.cobalt : 'transparent',
-            color: highlighted ? '#ffffff' : EC.cobalt,
-            border: highlighted ? 'none' : `2px solid ${EC.cobalt}`,
-            borderRadius: 12, padding: '12px 0',
-            transition: 'all .25s',
-          }}>
-            {cta}
-          </Link>
-        )}
+            }}>
+              {cta}
+            </Link>
+          )}
+          {onInspect && (
+            <button
+              type="button"
+              onClick={onInspect}
+              style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                width: '100%', background: 'transparent', border: 'none', cursor: 'pointer',
+                padding: '6px 0 0', fontSize: '.8rem', fontWeight: 700,
+                color: isInspected ? EC.cobalt : (highlighted ? '#ffb599' : EC.muted),
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                {isInspected ? 'expand_less' : 'info'}
+              </span>
+              {isInspected ? 'Masquer les détails' : 'Voir les détails & comparer'}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -501,6 +525,7 @@ export default function Landing({ session }) {
   const { lang, t } = useLanguage();
   const EC = getThemeColors(dark);
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [isAtTop, setIsAtTop] = useState(true);
 
@@ -781,6 +806,7 @@ export default function Landing({ session }) {
   const goSlide = (dir) => setSlide((s) => (s + dir + HERO_SLIDES.length) % HERO_SLIDES.length);
 
   const [pricingCycle, setPricingCycle] = useState('monthly'); // 'monthly' | 'quarterly'
+  const [inspectedLandingPack, setInspectedLandingPack] = useState(null);
 
   /* Section « À la une / Recommandés » : UNIQUEMENT Pack Pro actif OU Brique Landing Page active (`featured_until > now()`) */
   const featuredTenants = useMemo(() => {
@@ -807,38 +833,45 @@ export default function Landing({ session }) {
   const isQuarterlyPricing = pricingCycle === 'quarterly';
   const plans = [
     {
+      key: 'essentiel',
       badge: 'Gestion complète',
       trialBadge: '1er mois gratuit',
       title: PLANS.essentiel.name,
       priceHt: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ht : PLANS.essentiel.prix_mensuel_ht,
       priceTtc: isQuarterlyPricing ? PLANS.essentiel.prix_trimestriel_ttc : PLANS.essentiel.prix_mensuel_ttc,
       period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
-      desc: PLANS.essentiel.subtitle,
+      desc: PLANS.essentiel.tagline,
       features: PLANS.essentiel.features,
       cta: 'Essayer Essentiel (1er mois gratuit)',
-      ctaTo: '/espaces-partenaires?pack=essentiel',
+      ctaTo: `/espaces-partenaires?pack=essentiel&cycle=${pricingCycle}`,
+      onInspect: () => setInspectedLandingPack((prev) => (prev === 'essentiel' ? null : 'essentiel')),
+      isInspected: inspectedLandingPack === 'essentiel',
       highlighted: false,
     },
     {
+      key: 'pro',
       badge: 'Recommandé',
       trialBadge: '1er mois gratuit',
       title: PLANS.pro.name,
       priceHt: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ht : PLANS.pro.prix_mensuel_ht,
       priceTtc: isQuarterlyPricing ? PLANS.pro.prix_trimestriel_ttc : PLANS.pro.prix_mensuel_ttc,
       period: isQuarterlyPricing ? '/ trimestre' : '/ mois',
-      desc: PLANS.pro.subtitle,
+      desc: PLANS.pro.tagline,
       features: PLANS.pro.features,
       cta: 'Choisir le Pack Pro (Recommandé)',
-      ctaTo: '/espaces-partenaires?pack=pro',
+      ctaTo: `/espaces-partenaires?pack=pro&cycle=${pricingCycle}`,
+      onInspect: () => setInspectedLandingPack((prev) => (prev === 'pro' ? null : 'pro')),
+      isInspected: inspectedLandingPack === 'pro',
       highlighted: true,
     },
     {
+      key: 'premium_custom',
       badge: 'À la carte',
       trialBadge: 'Grands espaces',
       title: PLANS.premium_custom.name,
       customPriceLabel: 'Sur devis',
       period: '',
-      desc: PLANS.premium_custom.subtitle,
+      desc: PLANS.premium_custom.tagline,
       features: PLANS.premium_custom.features,
       cta: 'Simuler mon pack sur mesure',
       ctaTo: '#premium-simulator',
@@ -846,6 +879,8 @@ export default function Landing({ session }) {
         const el = document.getElementById('premium-simulator');
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       },
+      onInspect: () => setInspectedLandingPack((prev) => (prev === 'premium_custom' ? null : 'premium_custom')),
+      isInspected: inspectedLandingPack === 'premium_custom',
       highlighted: false,
     },
   ];
@@ -2859,6 +2894,39 @@ export default function Landing({ session }) {
           <div className="row g-4 align-items-stretch">
             {plans.map((p, i) => <PricingCard key={i} {...p} dark={dark} />)}
           </div>
+
+          {inspectedLandingPack && (
+            <div className="mt-4 pt-2">
+              <PackDetailPanel
+                planKey={inspectedLandingPack}
+                billingCycle={pricingCycle}
+                onBillingCycleChange={setPricingCycle}
+                onPlanChange={setInspectedLandingPack}
+                continueLabel={
+                  inspectedLandingPack === 'premium_custom'
+                    ? 'Ouvrir le simulateur juste en dessous ↓'
+                    : `Démarrer avec le Pack ${PLANS[inspectedLandingPack]?.name} →`
+                }
+                onContinue={() => {
+                  if (inspectedLandingPack === 'premium_custom') {
+                    const el = document.getElementById('premium-simulator');
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  } else {
+                    navigate(`/espaces-partenaires?pack=${inspectedLandingPack}&cycle=${pricingCycle}`);
+                  }
+                }}
+                secondaryAction={
+                  <button
+                    type="button"
+                    onClick={() => setInspectedLandingPack(null)}
+                    className="px-4 py-2.5 rounded-xl border border-stone-200 text-xs font-bold text-stone-600 hover:bg-stone-50 cursor-pointer"
+                  >
+                    Fermer
+                  </button>
+                }
+              />
+            </div>
+          )}
 
           {/* Simulateur interactif Pack Premium Sur Devis / À la Carte */}
           <div id="premium-simulator" className="mt-5 pt-3" style={{ scrollMarginTop: 96 }}>
