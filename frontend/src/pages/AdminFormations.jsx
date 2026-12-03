@@ -4,7 +4,7 @@ import { supabase } from '../supabaseClient';
 import { formationApi, bookingApi, tenantAdminApi } from '../services/api';
 import PortalLayout from '../components/layout/PortalLayout';
 import Pagination from '../components/Pagination';
-import { formatDateDMY, formatTime24h } from '../utils/format';
+import { formatDateDMY, formatTime24h, getMinDateTimeLocalTunis, isTunisDateTimeInPast, tunisLocalToISO } from '../utils/format';
 import { validateTunisianPhone, normalizeTunisianPhone } from '../utils/tunisianPhone';
 import TunisianPhoneInput from '../components/common/TunisianPhoneInput';
 import Money from '../components/common/Money';
@@ -268,12 +268,22 @@ export default function AdminFormations({ session }) {
         setFormSaving(false);
         return;
       }
+      if (isTunisDateTimeInPast(formationForm.date_debut)) {
+        setError('Impossible de planifier une formation sur une date ou un horaire passé.');
+        setFormSaving(false);
+        return;
+      }
+      if (new Date(tunisLocalToISO(formationForm.date_fin)) <= new Date(tunisLocalToISO(formationForm.date_debut))) {
+        setError('La date de fin doit être postérieure à la date de début.');
+        setFormSaving(false);
+        return;
+      }
       const payload = {
         ...formationForm,
         capacite_max: parseInt(formationForm.capacite_max),
         prix_inscription: parseFloat(formationForm.prix_inscription),
-        date_debut: new Date(formationForm.date_debut).toISOString(),
-        date_fin: new Date(formationForm.date_fin).toISOString(),
+        date_debut: tunisLocalToISO(formationForm.date_debut),
+        date_fin: tunisLocalToISO(formationForm.date_fin),
       };
       await formationApi.update(formationForm.id, payload);
       setSuccess('Formation modifiée avec succès.');
@@ -1192,11 +1202,11 @@ export default function AdminFormations({ session }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Date & Heure de début" required>
-              <input type="datetime-local" className={inputCls} required value={formationForm.date_debut}
+              <input type="datetime-local" min={getMinDateTimeLocalTunis()} className={inputCls} required value={formationForm.date_debut}
                 onChange={e => setFormationForm(p => ({ ...p, date_debut: e.target.value }))} />
             </Field>
             <Field label="Date & Heure de fin" required>
-              <input type="datetime-local" className={inputCls} required value={formationForm.date_fin}
+              <input type="datetime-local" min={formationForm.date_debut || getMinDateTimeLocalTunis()} className={inputCls} required value={formationForm.date_fin}
                 onChange={e => setFormationForm(p => ({ ...p, date_fin: e.target.value }))} />
             </Field>
           </div>

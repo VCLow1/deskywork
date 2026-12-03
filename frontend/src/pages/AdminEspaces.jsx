@@ -9,7 +9,7 @@ import FloorPlanEditor from '../components/floorplan/FloorPlanEditor';
 import AdminPricing from './AdminPricing';
 import { formatDT, formatDateTimeDMY } from '../utils/format';
 import Money from '../components/common/Money';
-import { DEFAULT_TVA_PCT, computeTTC } from '../utils/pricingMath';
+import { DEFAULT_TVA_PCT, computeTTC, getDisplayedSpaceRate } from '../utils/pricingMath';
 import UnitStatusModal from '../components/units/UnitStatusModal';
 
 const ITEMS_PER_PAGE = 10;
@@ -130,6 +130,13 @@ export default function AdminEspaces({ session }) {
   useEffect(() => {
     if (userId) loadData();
   }, [userId, includeArchived]);
+
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(espaces.length / ITEMS_PER_PAGE));
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [espaces.length, currentPage]);
 
   const loadData = async () => {
     try {
@@ -561,9 +568,13 @@ export default function AdminEspaces({ session }) {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await tenantAdminApi.restoreUnite(u.id);
-                                  showToast('Unité restaurée.');
-                                  await loadData();
+                                  try {
+                                    await tenantAdminApi.restoreUnite(u.id);
+                                    showToast('Unité restaurée.');
+                                    await loadData();
+                                  } catch (err) {
+                                    showError(err.message);
+                                  }
                                 }}
                                 className="rounded-lg border border-emerald-300 px-2.5 py-1 text-xs font-bold text-emerald-700"
                               >
@@ -607,9 +618,9 @@ export default function AdminEspaces({ session }) {
             </div>
           </div>
         ) : activeTab === 'tarifs' ? (
-          <AdminPricing session={session} embedded initialTab="espaces_tarifs" />
+          <AdminPricing session={session} embedded initialTab="espaces_tarifs" onTarifsSaved={loadData} />
         ) : activeTab === 'promos' ? (
-          <AdminPricing session={session} embedded initialTab="promo" />
+          <AdminPricing session={session} embedded initialTab="promo" onTarifsSaved={loadData} />
         ) : activeTab === 'domiciliation' ? (
           <div className="bg-white rounded-3xl border border-outline-variant/20 p-6 max-w-2xl space-y-4">
             <h2 className="font-sora font-bold text-lg text-primary">Offre de domiciliation d'entreprise</h2>
@@ -686,9 +697,34 @@ export default function AdminEspaces({ session }) {
                       <td className="py-3 px-4">{r.quantite || 1}</td>
                       <td className="py-3 px-4 text-right">
                         {r.archived_at ? (
-                          <button type="button" onClick={async () => { await tenantAdminApi.restoreRessource(r.id); await loadData(); }} className="text-emerald-700 text-xs font-bold">Restaurer</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await tenantAdminApi.restoreRessource(r.id);
+                                showToast('Ressource restaurée.');
+                                await loadData();
+                              } catch (err) { showError(err.message); }
+                            }}
+                            className="text-emerald-700 text-xs font-bold"
+                          >
+                            Restaurer
+                          </button>
                         ) : (
-                          <button type="button" onClick={async () => { if (window.confirm('Archiver cette ressource ?')) { await tenantAdminApi.archiveRessource(r.id); await loadData(); } }} className="text-on-surface-variant text-xs font-bold">Archiver</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm('Archiver cette ressource ?')) return;
+                              try {
+                                await tenantAdminApi.archiveRessource(r.id);
+                                showToast('Ressource archivée.');
+                                await loadData();
+                              } catch (err) { showError(err.message); }
+                            }}
+                            className="text-on-surface-variant text-xs font-bold"
+                          >
+                            Archiver
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -744,9 +780,34 @@ export default function AdminEspaces({ session }) {
                       <td className="py-3 px-4 font-bold text-[#f95d00]"><Money amount={s.prix_ttc ?? computeTTC(s.prix_ht, s.tva_pct)} showTaxType="TTC" /></td>
                       <td className="py-3 px-4 text-right">
                         {s.archived_at ? (
-                          <button type="button" onClick={async () => { await tenantAdminApi.restoreService(s.id); await loadData(); }} className="text-emerald-700 text-xs font-bold">Restaurer</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await tenantAdminApi.restoreService(s.id);
+                                showToast('Service restauré.');
+                                await loadData();
+                              } catch (err) { showError(err.message); }
+                            }}
+                            className="text-emerald-700 text-xs font-bold"
+                          >
+                            Restaurer
+                          </button>
                         ) : (
-                          <button type="button" onClick={async () => { if (window.confirm('Archiver ce service ?')) { await tenantAdminApi.archiveService(s.id); await loadData(); } }} className="text-on-surface-variant text-xs font-bold">Archiver</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm('Archiver ce service ?')) return;
+                              try {
+                                await tenantAdminApi.archiveService(s.id);
+                                showToast('Service archivé.');
+                                await loadData();
+                              } catch (err) { showError(err.message); }
+                            }}
+                            className="text-on-surface-variant text-xs font-bold"
+                          >
+                            Archiver
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -802,13 +863,50 @@ export default function AdminEspaces({ session }) {
                       <td className="py-3 px-4 capitalize font-bold">{inc.archived_at ? 'Archivé' : (inc.statut || 'ouvert')}</td>
                       <td className="py-3 px-4 text-right space-x-2">
                         {inc.archived_at ? (
-                          <button type="button" onClick={async () => { await tenantAdminApi.restoreIncident(inc.id); await loadData(); }} className="text-emerald-700 text-xs font-bold">Restaurer</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await tenantAdminApi.restoreIncident(inc.id);
+                                showToast('Incident restauré.');
+                                await loadData();
+                              } catch (err) { showError(err.message); }
+                            }}
+                            className="text-emerald-700 text-xs font-bold"
+                          >
+                            Restaurer
+                          </button>
                         ) : (
                           <>
                             {inc.statut !== 'resolu' && (
-                              <button type="button" onClick={async () => { await tenantAdminApi.updateIncident(inc.id, { statut: 'resolu' }); await loadData(); }} className="text-emerald-700 text-xs font-bold">Marquer résolu</button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await tenantAdminApi.updateIncident(inc.id, { statut: 'resolu' });
+                                    showToast('Incident marqué comme résolu.');
+                                    await loadData();
+                                  } catch (err) { showError(err.message); }
+                                }}
+                                className="text-emerald-700 text-xs font-bold"
+                              >
+                                Marquer résolu
+                              </button>
                             )}
-                            <button type="button" onClick={async () => { if (window.confirm('Archiver cet incident ?')) { await tenantAdminApi.archiveIncident(inc.id); await loadData(); } }} className="text-on-surface-variant text-xs font-bold">Archiver</button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!window.confirm('Archiver cet incident ?')) return;
+                                try {
+                                  await tenantAdminApi.archiveIncident(inc.id);
+                                  showToast('Incident archivé.');
+                                  await loadData();
+                                } catch (err) { showError(err.message); }
+                              }}
+                              className="text-on-surface-variant text-xs font-bold"
+                            >
+                              Archiver
+                            </button>
                           </>
                         )}
                       </td>
@@ -1126,31 +1224,38 @@ export default function AdminEspaces({ session }) {
                         </div>
                       </div>
 
-                      {/* Tarifs en DT (3 décimales) */}
-                      <div className="space-y-1 mb-3 pt-1 border-t border-outline-variant/10 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="text-on-surface-variant">Tarif horaire :</span>
-                          <span className="font-bold text-[#100f0d]">
-                            {espace.tarif_horaire > 0 ? `${formatDT(espace.tarif_horaire)}/h` : 'Gratuit'}
-                          </span>
-                        </div>
-                        {Number(espace.tarif_journalier) > 0 && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-on-surface-variant">Tarif journalier :</span>
-                            <span className="font-semibold text-[#f95d00]">
-                              {formatDT(espace.tarif_journalier)}/j
-                            </span>
+                      {/* Tarifs en DT (3 décimales) selon mode HT/TTC choisi par tarif */}
+                      {(() => {
+                        const rH = getDisplayedSpaceRate(espace, 'horaire');
+                        const rJ = getDisplayedSpaceRate(espace, 'journalier');
+                        const rM = getDisplayedSpaceRate(espace, 'mensuel');
+                        return (
+                          <div className="space-y-1 mb-3 pt-1 border-t border-outline-variant/10 text-xs">
+                            <div className="flex items-center justify-between">
+                              <span className="text-on-surface-variant">Tarif horaire :</span>
+                              <span className="font-bold text-[#100f0d]">
+                                {rH.isActive ? `${formatDT(rH.amount, { showTaxType: rH.mode })}/h` : 'Gratuit'}
+                              </span>
+                            </div>
+                            {rJ.isActive && (
+                              <div className="flex items-center justify-between">
+                                <span className="text-on-surface-variant">Tarif journalier :</span>
+                                <span className="font-semibold text-[#f95d00]">
+                                  {formatDT(rJ.amount, { showTaxType: rJ.mode })}/j
+                                </span>
+                              </div>
+                            )}
+                            {rM.isActive && (
+                              <div className="flex items-center justify-between">
+                                <span className="text-on-surface-variant">Tarif mensuel :</span>
+                                <span className="font-semibold text-[#100f0d]">
+                                  {formatDT(rM.amount, { showTaxType: rM.mode })}/mois
+                                </span>
+                              </div>
+                            )}
                           </div>
-                        )}
-                        {Number(espace.tarif_mensuel) > 0 && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-on-surface-variant">Tarif mensuel :</span>
-                            <span className="font-semibold text-[#100f0d]">
-                              {formatDT(espace.tarif_mensuel)}/mois
-                            </span>
-                          </div>
-                        )}
-                      </div>
+                        );
+                      })()}
 
                       {/* Équipements inclus */}
                       {Array.isArray(espace.equipements) && espace.equipements.length > 0 && (

@@ -399,11 +399,10 @@ export default function AdminFormateurs({ session, embedded = false, viewSection
                           </td>
 
                           <td className="p-4">
-                            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
-                              t.statut_compte === 'actif' ? 'bg-emerald-100 text-emerald-800'
-                                : t.statut_compte === 'en_attente' ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-red-100 text-red-800'
-                            }`}>
+                            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${t.statut_compte === 'actif' ? 'bg-emerald-100 text-emerald-800'
+                              : t.statut_compte === 'en_attente' ? 'bg-amber-100 text-amber-800'
+                                : 'bg-red-100 text-red-800'
+                              }`}>
                               <span className="material-symbols-outlined" style={{ fontSize: 12 }}>
                                 {t.statut_compte === 'actif' ? 'check_circle' : t.statut_compte === 'en_attente' ? 'hourglass_top' : 'block'}
                               </span>

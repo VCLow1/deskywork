@@ -884,13 +884,6 @@ export default function PortalLayout({ children, profile, onLogout }) {
     if (next) playNotificationSound('info', { force: true });
   };
 
-  const handleTestSound = () => {
-    playNotificationSound('paiement', { force: true });
-    setBellRinging(true);
-    if (bellTimerRef.current) clearTimeout(bellTimerRef.current);
-    bellTimerRef.current = setTimeout(() => setBellRinging(false), 1400);
-  };
-
   const handleEnableBrowserAlerts = async () => {
     const perm = await requestBrowserNotificationPermission();
     setBrowserPerm(perm);
@@ -1358,18 +1351,6 @@ export default function PortalLayout({ children, profile, onLogout }) {
                       <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
                         {soundEnabled ? 'volume_up' : 'volume_off'}
                       </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleTestSound}
-                      title="Tester le son d'alerte"
-                      style={{
-                        padding: '4px 7px', borderRadius: 8, border: 'none', cursor: 'pointer',
-                        fontSize: 12, fontWeight: 700,
-                        background: 'rgba(249,93,0,0.1)', color: '#f95d00',
-                      }}
-                    >
-                      Tester
                     </button>
                     {browserPerm === 'default' && (
                       <button

@@ -9,6 +9,8 @@
 const crypto = require('crypto');
 const express = require('express');
 const { getBookingAvailability, canMarkReservationNoShow, insertWithColumnFallback, sanitizeProfileForClient } = require('../models/helpers');
+const { assertNotInPast } = require('../models/bookingAvailability');
+const { resolveSpaceTaxModes, getDisplayedSpaceRate } = require('../models/pricingMath');
 const { buildZipBuffer } = require('../models/zipBuilder');
 const { logActivity } = require('../models/activityLogger');
 const { requirePermission } = require('../middleware/requirePermission');
@@ -107,6 +109,14 @@ router.post('/guests/booking', async (req, res) => {
   const combinedNotes = Object.keys(notesObj).length > 0 ? JSON.stringify(notesObj) : null;
   if (new Date(date_debut) >= new Date(date_fin)) {
     return res.status(400).json({ error: 'date_fin doit être postérieure à date_debut.' });
+  }
+  try {
+    assertNotInPast(date_debut);
+  } catch (pastErr) {
+    return res.status(pastErr.statusCode || 400).json({
+      error: pastErr.message,
+      code: pastErr.code || 'PAST_DATE_NOT_ALLOWED',
+    });
   }
 
   try {
@@ -417,7 +427,7 @@ router.get('/public/coworkings', async (req, res) => {
     if (tenantIds.length > 0) {
       let espRes = await supabaseAdmin
         .from('espaces')
-        .select('id, tenant_id, type, capacite, tarif_horaire, photo_url, actif')
+        .select('*')
         .in('tenant_id', tenantIds);
       if (espRes.error) {
         espRes = await supabaseAdmin
@@ -425,7 +435,7 @@ router.get('/public/coworkings', async (req, res) => {
           .select('id, tenant_id, type, capacite, tarif_horaire')
           .in('tenant_id', tenantIds);
       }
-      allSpaces = (espRes.data || []).filter((s) => s.actif !== false);
+      allSpaces = (espRes.data || []).filter((s) => s.actif !== false && !s.archived_at);
 
       const [bookRes, formRes, fpRes] = await Promise.all([
         supabaseAdmin
@@ -485,8 +495,14 @@ router.get('/public/coworkings', async (req, res) => {
 
       // Filtrer les promos non expirées
       const activePromos = (promos || []).filter(p => !p.date_fin || p.date_fin >= today);
-      const tSpaces = spacesByTenant[t.id] || [];
-      const tarifs = tSpaces.map((s) => Number(s.tarif_horaire || 0)).filter((v) => v > 0);
+      const { settings } = t;
+      const archivedSpaceIds = new Set(Array.isArray(settings?.archived_espaces) ? settings.archived_espaces : []);
+      const tSpaces = (spacesByTenant[t.id] || []).filter((s) => !archivedSpaceIds.has(s.id));
+      const hourlyRates = tSpaces
+        .map((s) => getDisplayedSpaceRate(s, 'horaire', settings))
+        .filter((r) => Number(r.amount) > 0);
+      hourlyRates.sort((a, b) => a.amount - b.amount);
+      const minRateObj = hourlyRates[0] || null;
       const liveSpacesFree = tSpaces.filter((s) => {
         if (formationSpaces.has(s.id)) return false;
         const cap = Math.max(1, parseInt(s.capacite, 10) || 1);
@@ -495,7 +511,6 @@ router.get('/public/coworkings', async (req, res) => {
         return isShared ? occ < cap : occ === 0;
       }).length;
 
-      const { settings } = t;
       const entitlements = await resolveTenantEntitlements(supabaseAdmin, t);
       const galleryPhotos = Array.isArray(settings?.gallery_photos) ? settings.gallery_photos : [];
       const spacePhotos = tSpaces.map((s) => s.photo_url).filter(Boolean);
@@ -529,7 +544,10 @@ router.get('/public/coworkings', async (req, res) => {
         space_count: tSpaces.length,
         live_spaces_total: tSpaces.length,
         live_spaces_free: liveSpacesFree,
-        min_tarif_horaire: tarifs.length > 0 ? Math.min(...tarifs) : null,
+        min_tarif_horaire: minRateObj ? minRateObj.amount : null,
+        min_tarif_horaire_ht: minRateObj ? minRateObj.ht : null,
+        min_tarif_horaire_ttc: minRateObj ? minRateObj.ttc : null,
+        min_tarif_horaire_tax_mode: minRateObj ? minRateObj.mode : 'TTC',
         space_types: [...new Set(tSpaces.map((s) => s.type).filter(Boolean))],
         equipements: Array.isArray(settings?.equipements) ? settings.equipements : [],
         gallery_preview: galleryPreview,
@@ -615,19 +633,11 @@ router.get('/public/coworkings/:id', async (req, res) => {
       }
     }
 
-    // Colonnes enrichies (visuels, équipements) : on retombe sur la projection minimale si le schéma ne les a pas.
     let { data: espaces, error: espErr } = await supabaseAdmin
       .from('espaces')
-      .select('id, nom, type, capacite, tarif_horaire, photo_url, photos_urls, equipements, description, tenant_id')
+      .select('*')
       .eq('tenant_id', tenant.id)
       .order('tarif_horaire', { ascending: true });
-    if (espErr) {
-      ({ data: espaces, error: espErr } = await supabaseAdmin
-        .from('espaces')
-        .select('id, nom, type, capacite, tarif_horaire, images, equipements, description, tenant_id')
-        .eq('tenant_id', tenant.id)
-        .order('tarif_horaire', { ascending: true }));
-    }
     if (espErr) {
       ({ data: espaces } = await supabaseAdmin
         .from('espaces')
@@ -636,10 +646,19 @@ router.get('/public/coworkings/:id', async (req, res) => {
         .order('tarif_horaire', { ascending: true }));
     }
 
-    const normalizedEspaces = (espaces || []).map((e) => ({
-      ...e,
-      photo_url: e.photo_url || (Array.isArray(e.images) ? e.images[0] : null) || null,
-    }));
+    const archivedIdsSet = new Set(Array.isArray(tenant.settings?.archived_espaces) ? tenant.settings.archived_espaces : []);
+    const normalizedEspaces = (espaces || [])
+      .filter((e) => !e.archived_at && !archivedIdsSet.has(e.id) && e.actif !== false)
+      .map((e) => {
+        const taxModes = resolveSpaceTaxModes(e, tenant.settings);
+        return {
+          ...e,
+          tarif_horaire_tax_mode: e.tarif_horaire_tax_mode || taxModes.horaire,
+          tarif_journalier_tax_mode: e.tarif_journalier_tax_mode || taxModes.journalier,
+          tarif_mensuel_tax_mode: e.tarif_mensuel_tax_mode || taxModes.mensuel,
+          photo_url: e.photo_url || (Array.isArray(e.images) ? e.images[0] : null) || null,
+        };
+      });
 
     // Incrémenter compteur de vues Marketplace si fiche active (sans bloquer la réponse)
     if (tenant.statut === 'actif') {
@@ -782,8 +801,8 @@ router.get('/public/coworkings/:id/promos', async (req, res) => {
 // GET /api/public/espaces — Espaces des coworkings actifs (public / guest)
 router.get('/public/espaces', async (req, res) => {
   try {
-    const richCols = 'id, nom, type, capacite, tarif_horaire, photo_url, photos_urls, equipements, description, tenant_id, tenants!tenant_id(nom, ville, adresse, pays, cover_url, logo_url, latitude, longitude)';
-    const compatCols = 'id, nom, type, capacite, tarif_horaire, images, equipements, description, tenant_id, tenants!tenant_id(nom, ville, adresse, pays, cover_url, logo_url)';
+    const richCols = '*, tenants!tenant_id(nom, ville, adresse, pays, cover_url, logo_url, latitude, longitude, settings)';
+    const compatCols = 'id, nom, type, capacite, tarif_horaire, images, equipements, description, tenant_id, tenants!tenant_id(nom, ville, adresse, pays, cover_url, logo_url, settings)';
     const minCols = 'id, nom, type, capacite, tarif_horaire, tenant_id';
 
     let activeTenantIds = null;
@@ -811,10 +830,21 @@ router.get('/public/espaces', async (req, res) => {
     if (error) ({ data, error } = await runSelect(minCols));
     if (error) return res.status(500).json({ error: error.message });
 
-    const normalized = (data || []).map((e) => ({
-      ...e,
-      photo_url: e.photo_url || (Array.isArray(e.images) ? e.images[0] : null) || null,
-    }));
+    const normalized = (data || [])
+      .filter((e) => !e.archived_at && e.actif !== false && !(Array.isArray(e.tenants?.settings?.archived_espaces) && e.tenants.settings.archived_espaces.includes(e.id)))
+      .map((e) => {
+        const tSettings = e.tenants?.settings || {};
+        const taxModes = resolveSpaceTaxModes(e, tSettings);
+        const cleanTenant = e.tenants ? (() => { const { settings: _s, ...rest } = e.tenants; return rest; })() : undefined;
+        return {
+          ...e,
+          ...(cleanTenant ? { tenants: cleanTenant } : {}),
+          tarif_horaire_tax_mode: e.tarif_horaire_tax_mode || taxModes.horaire,
+          tarif_journalier_tax_mode: e.tarif_journalier_tax_mode || taxModes.journalier,
+          tarif_mensuel_tax_mode: e.tarif_mensuel_tax_mode || taxModes.mensuel,
+          photo_url: e.photo_url || (Array.isArray(e.images) ? e.images[0] : null) || null,
+        };
+      });
     res.json({ espaces: normalized });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -875,7 +905,7 @@ router.post('/public/trainer-application', async (req, res) => {
   try {
     const {
       nom, prenom, email, telephone, password,
-      specialite, biographie, documents, tenant_id,
+      specialite, biographie, tenant_id,
     } = req.body;
 
     if (!nom?.trim() || !prenom?.trim() || !email?.trim() || !specialite?.trim() || !biographie?.trim()) {
@@ -935,15 +965,12 @@ router.post('/public/trainer-application', async (req, res) => {
       }, { onConflict: 'id' });
 
       const domaines = specialite.split(',').map((d) => d.trim()).filter(Boolean);
-      const certs = Array.isArray(documents)
-        ? documents
-        : (documents ? [{ titre: String(documents).trim() }] : []);
 
       const tpRes = await supabaseAdmin.from('trainer_profiles').upsert({
         user_id: userId,
         bio: biographie.trim(),
         domaines,
-        certificats: certs,
+        certificats: [],
         telephone_pro: cleanPhone || null,
         statut_validation: 'en_validation',
         updated_at: new Date().toISOString(),
@@ -953,7 +980,7 @@ router.post('/public/trainer-application', async (req, res) => {
           user_id: userId,
           bio: biographie.trim(),
           domaines,
-          certificats: certs,
+          certificats: [],
           statut_validation: 'en_validation',
           updated_at: new Date().toISOString(),
         }, { onConflict: 'user_id' });
@@ -965,7 +992,7 @@ router.post('/public/trainer-application', async (req, res) => {
       nom: `${cleanPrenom} ${cleanNom}`.trim(),
       email: cleanEmail,
       sujet: `Candidature Formateur — ${specialite.trim()}`,
-      message: `Spécialité: ${specialite}\nTéléphone: ${cleanPhone || 'Non précisé'}\nÉtablissement ciblé: ${tenant_id || 'Marketplace'}\nBiographie: ${biographie}\nDocuments: ${JSON.stringify(documents || [])}`,
+      message: `Spécialité: ${specialite}\nTéléphone: ${cleanPhone || 'Non précisé'}\nÉtablissement ciblé: ${tenant_id || 'Marketplace'}\nBiographie: ${biographie}`,
     });
 
     // 4. Notifier les super admins / gestionnaires

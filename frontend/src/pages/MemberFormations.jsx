@@ -5,7 +5,7 @@ import { formationApi } from '../services/api';
 import PortalLayout from '../components/layout/PortalLayout';
 import Pagination from '../components/Pagination';
 import Money from '../components/common/Money';
-import { formatDateDMY, formatTime24h } from '../utils/format';
+import { formatDateDMY, formatTime24h, getTodayTunisYmd } from '../utils/format';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -274,6 +274,7 @@ export default function MemberFormations({ session }) {
                 <div className="sm:col-span-2">
                   <input
                     type="date"
+                    min={getTodayTunisYmd()}
                     value={filterDate}
                     onChange={(e) => { setFilterDate(e.target.value); setPageCatalogue(1); }}
                     className="w-full px-2.5 py-2 text-xs rounded-xl border border-outline-variant/30 bg-surface-container-low text-primary focus:outline-none focus:border-[#f95d00]"

@@ -20,7 +20,7 @@ const {
   getVcLowQuoteById,
 } = require('../models/tenantEntitlements');
 const { generateVcLowQuotePDF } = require('../utils/generateVcLowQuotePdf');
-const { roundMillime, computeTTC, computeHTFromTTC } = require('../models/pricingMath');
+const { roundMillime, computeTTC, computeHTFromTTC, normalizeTaxMode, resolveSpaceTaxModes, computePairFromInput } = require('../models/pricingMath');
 const {
   logActivity,
   listActivityLogs,
@@ -227,6 +227,7 @@ async function createEspace(req, res) {
     nom, type, capacite,
     tarif_horaire, tarif_journalier, tarif_mensuel,
     tarif_horaire_ht, tarif_journalier_ht, tarif_mensuel_ht, tva_pct, tarifs_actifs,
+    tarif_horaire_tax_mode, tarif_journalier_tax_mode, tarif_mensuel_tax_mode, tax_modes,
     description, equipements, horaires, statut, actif, photo_url, photos_urls,
   } = req.body;
   if (!nom || !type || !capacite) {
@@ -245,10 +246,20 @@ async function createEspace(req, res) {
     .single();
 
   const pack = resolveTenantPack(tenant);
-  const { count: currentCount } = await supabaseAdmin
+  const archivedSettingsSet = new Set(Array.isArray(tenant?.settings?.archived_espaces) ? tenant.settings.archived_espaces : []);
+  let espCountRes = await supabaseAdmin
     .from('espaces')
-    .select('*', { count: 'exact', head: true })
+    .select('id, statut, archived_at')
     .eq('tenant_id', req.tenantId);
+  if (espCountRes.error && isMissingSchemaError(espCountRes.error)) {
+    espCountRes = await supabaseAdmin
+      .from('espaces')
+      .select('id, statut')
+      .eq('tenant_id', req.tenantId);
+  }
+  const currentCount = (espCountRes.data || []).filter(
+    (e) => !e.archived_at && !archivedSettingsSet.has(e.id) && e.statut !== 'archive'
+  ).length;
 
   const maxEspaces = pack.max_espaces ?? tenant?.limite_espaces ?? 10;
   if (maxEspaces && currentCount >= maxEspaces) {
@@ -256,12 +267,26 @@ async function createEspace(req, res) {
   }
 
   const tvaRate = tva_pct !== undefined ? Number(tva_pct) : Number(tenant?.settings?.tva_defaut_pct ?? DEFAULT_TVA_PCT);
-  const hHT = tarif_horaire_ht !== undefined ? roundMillime(tarif_horaire_ht) : computeHTFromTTC(tarif_horaire || 0, tvaRate);
-  const jHT = tarif_journalier_ht !== undefined ? roundMillime(tarif_journalier_ht) : computeHTFromTTC(tarif_journalier || 0, tvaRate);
-  const mHT = tarif_mensuel_ht !== undefined ? roundMillime(tarif_mensuel_ht) : computeHTFromTTC(tarif_mensuel || 0, tvaRate);
-  const hTTC = tarif_horaire !== undefined ? roundMillime(tarif_horaire) : computeTTC(hHT, tvaRate);
-  const jTTC = tarif_journalier !== undefined ? roundMillime(tarif_journalier) : computeTTC(jHT, tvaRate);
-  const mTTC = tarif_mensuel !== undefined ? roundMillime(tarif_mensuel) : computeTTC(mHT, tvaRate);
+  const hMode = normalizeTaxMode(tarif_horaire_tax_mode ?? tax_modes?.horaire ?? 'TTC');
+  const jMode = normalizeTaxMode(tarif_journalier_tax_mode ?? tax_modes?.journalier ?? 'TTC');
+  const mMode = normalizeTaxMode(tarif_mensuel_tax_mode ?? tax_modes?.mensuel ?? 'TTC');
+
+  const hPair = tarif_horaire_ht !== undefined && (hMode === 'HT' || tarif_horaire === undefined)
+    ? computePairFromInput(tarif_horaire_ht, 'HT', tvaRate)
+    : computePairFromInput(tarif_horaire || 0, hMode === 'HT' && tarif_horaire_ht !== undefined ? 'HT' : 'TTC', tvaRate);
+  const jPair = tarif_journalier_ht !== undefined && (jMode === 'HT' || tarif_journalier === undefined)
+    ? computePairFromInput(tarif_journalier_ht, 'HT', tvaRate)
+    : computePairFromInput(tarif_journalier || 0, jMode === 'HT' && tarif_journalier_ht !== undefined ? 'HT' : 'TTC', tvaRate);
+  const mPair = tarif_mensuel_ht !== undefined && (mMode === 'HT' || tarif_mensuel === undefined)
+    ? computePairFromInput(tarif_mensuel_ht, 'HT', tvaRate)
+    : computePairFromInput(tarif_mensuel || 0, mMode === 'HT' && tarif_mensuel_ht !== undefined ? 'HT' : 'TTC', tvaRate);
+
+  const hHT = hPair.ht;
+  const jHT = jPair.ht;
+  const mHT = mPair.ht;
+  const hTTC = tarif_horaire !== undefined && hMode === 'TTC' ? roundMillime(tarif_horaire) : hPair.ttc;
+  const jTTC = tarif_journalier !== undefined && jMode === 'TTC' ? roundMillime(tarif_journalier) : jPair.ttc;
+  const mTTC = tarif_mensuel !== undefined && mMode === 'TTC' ? roundMillime(tarif_mensuel) : mPair.ttc;
 
   const isActif = statut !== undefined ? statut === 'actif' : (actif !== undefined ? Boolean(actif) : true);
   const insertData = {
@@ -274,6 +299,9 @@ async function createEspace(req, res) {
     tarif_horaire_ht: hHT,
     tarif_journalier_ht: jHT,
     tarif_mensuel_ht: mHT,
+    tarif_horaire_tax_mode: hMode,
+    tarif_journalier_tax_mode: jMode,
+    tarif_mensuel_tax_mode: mMode,
     tva_pct: tvaRate,
     tarifs_actifs: tarifs_actifs && typeof tarifs_actifs === 'object'
       ? tarifs_actifs
@@ -293,6 +321,14 @@ async function createEspace(req, res) {
     .insert(insertData)
     .select()
     .single();
+
+  if (error && isMissingSchemaError(error)) {
+    const noTaxMode = { ...insertData };
+    delete noTaxMode.tarif_horaire_tax_mode;
+    delete noTaxMode.tarif_journalier_tax_mode;
+    delete noTaxMode.tarif_mensuel_tax_mode;
+    ({ data, error } = await supabaseAdmin.from('espaces').insert(noTaxMode).select().single());
+  }
 
   if (error && isMissingSchemaError(error)) {
     const fallbackData = {
@@ -315,6 +351,22 @@ async function createEspace(req, res) {
 
   if (error) return res.status(400).json({ error: error.message });
 
+  // Miroir résilient des modes HT/TTC dans tenant.settings
+  const prevModesMap = tenant?.settings?.espaces_tax_modes && typeof tenant.settings.espaces_tax_modes === 'object'
+    ? tenant.settings.espaces_tax_modes
+    : {};
+  await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', {
+    ...prevModesMap,
+    [data.id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
+  });
+
+  const enrichedSpace = {
+    ...data,
+    tarif_horaire_tax_mode: data.tarif_horaire_tax_mode || hMode,
+    tarif_journalier_tax_mode: data.tarif_journalier_tax_mode || jMode,
+    tarif_mensuel_tax_mode: data.tarif_mensuel_tax_mode || mMode,
+  };
+
   await logActivity({
     supabaseAdmin,
     tenantId: req.tenantId,
@@ -323,10 +375,10 @@ async function createEspace(req, res) {
     entiteType: 'espace',
     entiteId: data.id,
     details: `Création de l'espace "${data.nom}" (${data.type})`,
-    apres: data,
+    apres: enrichedSpace,
   });
 
-  res.status(201).json({ espace: data });
+  res.status(201).json({ espace: enrichedSpace });
 }
 
 // ── PATCH /api/admin/espaces/:id ──────────────────────────────────────────
@@ -344,7 +396,9 @@ async function updateEspace(req, res) {
 
   const allowed = [
     'nom', 'type', 'capacite', 'tarif_horaire', 'tarif_journalier', 'tarif_mensuel',
-    'tarif_horaire_ht', 'tarif_journalier_ht', 'tarif_mensuel_ht', 'tva_pct', 'tarifs_actifs',
+    'tarif_horaire_ht', 'tarif_journalier_ht', 'tarif_mensuel_ht',
+    'tarif_horaire_tax_mode', 'tarif_journalier_tax_mode', 'tarif_mensuel_tax_mode',
+    'tva_pct', 'tarifs_actifs',
     'description', 'equipements', 'horaires', 'statut', 'actif', 'photo_url', 'photos_urls',
   ];
   const updates = {};
@@ -352,6 +406,8 @@ async function updateEspace(req, res) {
     if (req.body[field] !== undefined) {
       if (['tarif_horaire', 'tarif_journalier', 'tarif_mensuel', 'tarif_horaire_ht', 'tarif_journalier_ht', 'tarif_mensuel_ht', 'tva_pct'].includes(field)) {
         updates[field] = roundMillime(req.body[field]);
+      } else if (['tarif_horaire_tax_mode', 'tarif_journalier_tax_mode', 'tarif_mensuel_tax_mode'].includes(field)) {
+        updates[field] = normalizeTaxMode(req.body[field]);
       } else if (field === 'capacite') {
         updates[field] = parseInt(req.body[field], 10);
       } else if (field === 'statut') {
@@ -361,6 +417,24 @@ async function updateEspace(req, res) {
         updates[field] = req.body[field];
       }
     }
+  }
+
+  // Synchronisation automatique HT <-> TTC lorsque l'un des deux est modifié (ex. Grille par catégorie)
+  const effectiveTva = updates.tva_pct !== undefined ? updates.tva_pct : Number(existing.tva_pct ?? DEFAULT_TVA_PCT);
+  if (updates.tarif_horaire !== undefined && updates.tarif_horaire_ht === undefined) {
+    updates.tarif_horaire_ht = computeHTFromTTC(updates.tarif_horaire, effectiveTva);
+  } else if (updates.tarif_horaire_ht !== undefined && updates.tarif_horaire === undefined) {
+    updates.tarif_horaire = computeTTC(updates.tarif_horaire_ht, effectiveTva);
+  }
+  if (updates.tarif_journalier !== undefined && updates.tarif_journalier_ht === undefined) {
+    updates.tarif_journalier_ht = computeHTFromTTC(updates.tarif_journalier, effectiveTva);
+  } else if (updates.tarif_journalier_ht !== undefined && updates.tarif_journalier === undefined) {
+    updates.tarif_journalier = computeTTC(updates.tarif_journalier_ht, effectiveTva);
+  }
+  if (updates.tarif_mensuel !== undefined && updates.tarif_mensuel_ht === undefined) {
+    updates.tarif_mensuel_ht = computeHTFromTTC(updates.tarif_mensuel, effectiveTva);
+  } else if (updates.tarif_mensuel_ht !== undefined && updates.tarif_mensuel === undefined) {
+    updates.tarif_mensuel = computeTTC(updates.tarif_mensuel_ht, effectiveTva);
   }
 
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Aucune mise à jour fournie.' });
@@ -373,16 +447,39 @@ async function updateEspace(req, res) {
     .single();
 
   if (error && isMissingSchemaError(error)) {
+    const noTaxCols = { ...updates };
+    delete noTaxCols.tarif_horaire_tax_mode;
+    delete noTaxCols.tarif_journalier_tax_mode;
+    delete noTaxCols.tarif_mensuel_tax_mode;
+    ({ data, error } = await supabaseAdmin.from('espaces').update(noTaxCols).eq('id', req.params.id).select().single());
+  }
+
+  if (error && isMissingSchemaError(error)) {
     const safeUpdates = { ...updates };
     delete safeUpdates.tarif_horaire_ht;
     delete safeUpdates.tarif_journalier_ht;
     delete safeUpdates.tarif_mensuel_ht;
+    delete safeUpdates.tarif_horaire_tax_mode;
+    delete safeUpdates.tarif_journalier_tax_mode;
+    delete safeUpdates.tarif_mensuel_tax_mode;
     delete safeUpdates.tva_pct;
     delete safeUpdates.tarifs_actifs;
     ({ data, error } = await supabaseAdmin.from('espaces').update(safeUpdates).eq('id', req.params.id).select().single());
   }
 
   if (error) return res.status(400).json({ error: error.message });
+
+  const tenantSettings = await readTenantSettings(req.tenantId);
+  const prevModes = resolveSpaceTaxModes(existing, tenantSettings);
+  const nextModes = {
+    horaire: updates.tarif_horaire_tax_mode || prevModes.horaire,
+    journalier: updates.tarif_journalier_tax_mode || prevModes.journalier,
+    mensuel: updates.tarif_mensuel_tax_mode || prevModes.mensuel,
+  };
+  if (updates.tarif_horaire_tax_mode || updates.tarif_journalier_tax_mode || updates.tarif_mensuel_tax_mode) {
+    const prevMap = tenantSettings.espaces_tax_modes && typeof tenantSettings.espaces_tax_modes === 'object' ? tenantSettings.espaces_tax_modes : {};
+    await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', { ...prevMap, [data.id]: nextModes });
+  }
 
   await logActivity({
     supabaseAdmin,
@@ -396,7 +493,14 @@ async function updateEspace(req, res) {
     apres: updates,
   });
 
-  res.json({ espace: data });
+  res.json({
+    espace: {
+      ...data,
+      tarif_horaire_tax_mode: data.tarif_horaire_tax_mode || nextModes.horaire,
+      tarif_journalier_tax_mode: data.tarif_journalier_tax_mode || nextModes.journalier,
+      tarif_mensuel_tax_mode: data.tarif_mensuel_tax_mode || nextModes.mensuel,
+    },
+  });
 }
 
 // ── DELETE /api/admin/espaces/:id & POST /api/admin/espaces/:id/archive ──
@@ -527,6 +631,12 @@ async function updateEspaceTarifs(req, res) {
 
   if (fetchErr || !espace) return res.status(404).json({ error: 'Espace introuvable.' });
 
+  const tenantSettings = await readTenantSettings(req.tenantId);
+  const currentModes = resolveSpaceTaxModes(espace, tenantSettings);
+  const hMode = normalizeTaxMode(req.body.tarif_horaire_tax_mode ?? req.body.tax_modes?.horaire ?? currentModes.horaire);
+  const jMode = normalizeTaxMode(req.body.tarif_journalier_tax_mode ?? req.body.tax_modes?.journalier ?? currentModes.journalier);
+  const mMode = normalizeTaxMode(req.body.tarif_mensuel_tax_mode ?? req.body.tax_modes?.mensuel ?? currentModes.mensuel);
+
   const tvaPct = req.body.tva_pct !== undefined ? Number(req.body.tva_pct) : Number(espace.tva_pct ?? DEFAULT_TVA_PCT);
   const tarifsActifs = req.body.tarifs_actifs && typeof req.body.tarifs_actifs === 'object'
     ? {
@@ -540,9 +650,30 @@ async function updateEspaceTarifs(req, res) {
     return res.status(400).json({ error: 'Au moins un type de tarif (Horaire, Journalier ou Mensuel) doit être actif.' });
   }
 
-  const hHT = tarifsActifs.horaire ? roundMillime(req.body.tarif_horaire_ht ?? computeHTFromTTC(req.body.tarif_horaire ?? espace.tarif_horaire, tvaPct)) : 0;
-  const jHT = tarifsActifs.journalier ? roundMillime(req.body.tarif_journalier_ht ?? computeHTFromTTC(req.body.tarif_journalier ?? espace.tarif_journalier, tvaPct)) : 0;
-  const mHT = tarifsActifs.mensuel ? roundMillime(req.body.tarif_mensuel_ht ?? computeHTFromTTC(req.body.tarif_mensuel ?? espace.tarif_mensuel, tvaPct)) : 0;
+  const resolveTarifPair = (active, mode, rawInput, rawHt, rawTtc, existingTtc) => {
+    if (!active) return { ht: 0, ttc: 0 };
+    if (rawInput !== undefined && rawInput !== null) {
+      return computePairFromInput(rawInput, mode, tvaPct);
+    }
+    if (mode === 'HT' && rawHt !== undefined && rawHt !== null) {
+      return computePairFromInput(rawHt, 'HT', tvaPct);
+    }
+    if (mode === 'TTC' && rawTtc !== undefined && rawTtc !== null) {
+      return computePairFromInput(rawTtc, 'TTC', tvaPct);
+    }
+    if (rawHt !== undefined && rawHt !== null) {
+      return computePairFromInput(rawHt, 'HT', tvaPct);
+    }
+    return computePairFromInput(rawTtc ?? existingTtc ?? 0, 'TTC', tvaPct);
+  };
+
+  const hPair = resolveTarifPair(tarifsActifs.horaire, hMode, req.body.tarif_horaire_input, req.body.tarif_horaire_ht, req.body.tarif_horaire, espace.tarif_horaire);
+  const jPair = resolveTarifPair(tarifsActifs.journalier, jMode, req.body.tarif_journalier_input, req.body.tarif_journalier_ht, req.body.tarif_journalier, espace.tarif_journalier);
+  const mPair = resolveTarifPair(tarifsActifs.mensuel, mMode, req.body.tarif_mensuel_input, req.body.tarif_mensuel_ht, req.body.tarif_mensuel, espace.tarif_mensuel);
+
+  const hHT = hPair.ht;
+  const jHT = jPair.ht;
+  const mHT = mPair.ht;
 
   const updates = {
     tva_pct: tvaPct,
@@ -550,12 +681,28 @@ async function updateEspaceTarifs(req, res) {
     tarif_horaire_ht: hHT,
     tarif_journalier_ht: jHT,
     tarif_mensuel_ht: mHT,
-    tarif_horaire: computeTTC(hHT, tvaPct),
-    tarif_journalier: computeTTC(jHT, tvaPct),
-    tarif_mensuel: computeTTC(mHT, tvaPct),
+    tarif_horaire: hPair.ttc,
+    tarif_journalier: jPair.ttc,
+    tarif_mensuel: mPair.ttc,
+    tarif_horaire_tax_mode: hMode,
+    tarif_journalier_tax_mode: jMode,
+    tarif_mensuel_tax_mode: mMode,
   };
 
   let { data: updated, error } = await supabaseAdmin.from('espaces').update(updates).eq('id', id).select().single();
+  if (error && isMissingSchemaError(error)) {
+    const withoutTaxModeCols = {
+      tva_pct: updates.tva_pct,
+      tarifs_actifs: updates.tarifs_actifs,
+      tarif_horaire_ht: updates.tarif_horaire_ht,
+      tarif_journalier_ht: updates.tarif_journalier_ht,
+      tarif_mensuel_ht: updates.tarif_mensuel_ht,
+      tarif_horaire: updates.tarif_horaire,
+      tarif_journalier: updates.tarif_journalier,
+      tarif_mensuel: updates.tarif_mensuel,
+    };
+    ({ data: updated, error } = await supabaseAdmin.from('espaces').update(withoutTaxModeCols).eq('id', id).select().single());
+  }
   if (error && isMissingSchemaError(error)) {
     ({ data: updated, error } = await supabaseAdmin.from('espaces').update({
       tarif_horaire: updates.tarif_horaire,
@@ -565,6 +712,15 @@ async function updateEspaceTarifs(req, res) {
   }
   if (error) return res.status(400).json({ error: error.message });
 
+  // Toujours persister les modes HT/TTC indépendants dans settings comme miroir sûr
+  const prevModesMap = tenantSettings.espaces_tax_modes && typeof tenantSettings.espaces_tax_modes === 'object'
+    ? tenantSettings.espaces_tax_modes
+    : {};
+  await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', {
+    ...prevModesMap,
+    [id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
+  });
+
   const histRow = {
     id: crypto.randomUUID(),
     tenant_id: req.tenantId,
@@ -573,6 +729,9 @@ async function updateEspaceTarifs(req, res) {
     tarif_horaire_ht: hHT,
     tarif_journalier_ht: jHT,
     tarif_mensuel_ht: mHT,
+    tarif_horaire_tax_mode: hMode,
+    tarif_journalier_tax_mode: jMode,
+    tarif_mensuel_tax_mode: mMode,
     tva_pct: tvaPct,
     tarifs_actifs: tarifsActifs,
     modifie_par: req.user?.id || null,
@@ -582,17 +741,33 @@ async function updateEspaceTarifs(req, res) {
   };
 
   try {
-    const ins = await supabaseAdmin.from('tarif_historique').insert({
+    let ins = await supabaseAdmin.from('tarif_historique').insert({
       tenant_id: req.tenantId,
       espace_id: id,
       tarif_horaire_ht: hHT,
       tarif_journalier_ht: jHT,
       tarif_mensuel_ht: mHT,
+      tarif_horaire_tax_mode: hMode,
+      tarif_journalier_tax_mode: jMode,
+      tarif_mensuel_tax_mode: mMode,
       tva_pct: tvaPct,
       tarifs_actifs: tarifsActifs,
       modifie_par: req.user?.id || null,
       note: histRow.note,
     });
+    if (ins.error && isMissingSchemaError(ins.error)) {
+      ins = await supabaseAdmin.from('tarif_historique').insert({
+        tenant_id: req.tenantId,
+        espace_id: id,
+        tarif_horaire_ht: hHT,
+        tarif_journalier_ht: jHT,
+        tarif_mensuel_ht: mHT,
+        tva_pct: tvaPct,
+        tarifs_actifs: tarifsActifs,
+        modifie_par: req.user?.id || null,
+        note: histRow.note,
+      });
+    }
     if (ins.error) throw ins.error;
   } catch (_) {
     const settings = await readTenantSettings(req.tenantId);
@@ -607,16 +782,25 @@ async function updateEspaceTarifs(req, res) {
     action: 'modification',
     entiteType: 'tarif',
     entiteId: id,
-    details: `Mise à jour des tarifs HT/TTC pour "${espace.nom}" (TVA ${tvaPct}%)`,
+    details: `Mise à jour des tarifs HT/TTC pour "${espace.nom}" (H:${hMode} J:${jMode} M:${mMode} · TVA ${tvaPct}%)`,
     avant: {
       tarif_horaire: espace.tarif_horaire,
       tarif_journalier: espace.tarif_journalier,
       tarif_mensuel: espace.tarif_mensuel,
+      tax_modes: currentModes,
     },
     apres: updates,
   });
 
-  res.json({ espace: updated, history_entry: histRow });
+  res.json({
+    espace: {
+      ...updated,
+      tarif_horaire_tax_mode: updated.tarif_horaire_tax_mode || hMode,
+      tarif_journalier_tax_mode: updated.tarif_journalier_tax_mode || jMode,
+      tarif_mensuel_tax_mode: updated.tarif_mensuel_tax_mode || mMode,
+    },
+    history_entry: histRow,
+  });
 }
 
 async function getTarifHistory(req, res) {

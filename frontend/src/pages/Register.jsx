@@ -32,9 +32,6 @@ const INITIAL_VALUES = {
   specialite: '',
   biographie: '',
   photo_url: '',
-  justificatif_url: '',
-  justificatif_file: null,
-  justificatif_error: '',
   nom_etablissement: '',
   ville: 'Tunis',
   adresse: '',
@@ -130,10 +127,6 @@ export default function Register() {
       setStep(1);
       return;
     }
-    if (values.justificatif_error) {
-      setErrorMsg(values.justificatif_error);
-      return;
-    }
     if (!password || password.length < 8) {
       setErrorMsg('Le mot de passe doit contenir au moins 8 caractères.');
       return;
@@ -155,8 +148,6 @@ export default function Register() {
           specialite: values.specialite.trim(),
           biographie: values.biographie.trim(),
           photo_url: values.photo_url.trim() || null,
-          justificatif_url: values.justificatif_url.trim() || null,
-          justificatif_file: values.justificatif_file || null,
         } : {}),
         ...(selectedRole === 'COWORKING_ADMIN' || selectedRole === 'TRAINING_CENTER_ADMIN' ? {
           nom_etablissement: values.nom_etablissement.trim(),

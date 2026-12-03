@@ -27,6 +27,7 @@ import { isCompanyRole } from '../utils/roles';
 import { useSessionUser } from '../hooks/useSessionUser';
 import { useServerTimer, formatHMSDuration } from '../hooks/useServerTimer';
 import { formatDateDMY, formatTime24h, getTunisHourMinute } from '../utils/format';
+import { getDisplayedSpaceRate } from '../utils/pricingMath';
 import { QRCodeSVG } from 'qrcode.react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -894,7 +895,14 @@ export default function Dashboard({ session }) {
                       )}
                     </div>
                     <p className="text-xs text-on-surface-variant truncate">
-                      {SPACE_TYPE_LABELS[sp.type] || sp.type} · <Money amount={sp.tarif_horaire} zeroLabel="Gratuit" unit="/ h" />
+                      {(() => {
+                        const rateH = getDisplayedSpaceRate(sp, 'horaire');
+                        return (
+                          <>
+                            {SPACE_TYPE_LABELS[sp.type] || sp.type} · <Money amount={rateH.amount} showTaxType={rateH.amount > 0 ? rateH.mode : null} zeroLabel="Gratuit" unit="/ h" />
+                          </>
+                        );
+                      })()}
                     </p>
                   </div>
                   <Link

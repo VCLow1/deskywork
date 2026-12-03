@@ -100,25 +100,24 @@ export default function BookingShell({
                     type="button"
                     disabled={!clickable}
                     onClick={() => clickable && onStepClick(st.num)}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${
-                      clickable ? 'cursor-pointer hover:scale-[1.03]' : 'cursor-default'
-                    }`}
+                    className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${clickable ? 'cursor-pointer hover:scale-[1.03]' : 'cursor-default'
+                      }`}
                     style={{
                       backgroundColor: isActive
                         ? '#f95d00'
                         : isCompleted
-                        ? (dark ? 'rgba(16,185,129,0.16)' : '#ecfdf5')
-                        : (dark ? 'rgba(255,255,255,0.05)' : '#f0eee9'),
+                          ? (dark ? 'rgba(16,185,129,0.16)' : '#ecfdf5')
+                          : (dark ? 'rgba(255,255,255,0.05)' : '#f0eee9'),
                       color: isActive
                         ? '#ffffff'
                         : isCompleted
-                        ? (dark ? '#6ee7b7' : '#047857')
-                        : textMuted,
+                          ? (dark ? '#6ee7b7' : '#047857')
+                          : textMuted,
                       border: isActive
                         ? '1px solid #f95d00'
                         : isCompleted
-                        ? `1px solid ${dark ? 'rgba(16,185,129,0.35)' : '#a7f3d0'}`
-                        : `1px solid ${navBorder}`,
+                          ? `1px solid ${dark ? 'rgba(16,185,129,0.35)' : '#a7f3d0'}`
+                          : `1px solid ${navBorder}`,
                       boxShadow: isActive ? '0 6px 18px rgba(249,93,0,0.28)' : 'none',
                     }}
                   >
@@ -128,8 +127,8 @@ export default function BookingShell({
                         backgroundColor: isActive
                           ? 'rgba(255,255,255,0.22)'
                           : isCompleted
-                          ? '#10b981'
-                          : (dark ? 'rgba(255,255,255,0.1)' : 'rgba(16,15,13,0.08)'),
+                            ? '#10b981'
+                            : (dark ? 'rgba(255,255,255,0.1)' : 'rgba(16,15,13,0.08)'),
                         color: isActive || isCompleted ? '#ffffff' : textMuted,
                       }}
                     >
@@ -224,8 +223,8 @@ export default function BookingShell({
                   backgroundColor: isActive
                     ? '#f95d00'
                     : isCompleted
-                    ? (dark ? 'rgba(16,185,129,0.16)' : '#ecfdf5')
-                    : (dark ? 'rgba(255,255,255,0.04)' : '#f0eee9'),
+                      ? (dark ? 'rgba(16,185,129,0.16)' : '#ecfdf5')
+                      : (dark ? 'rgba(255,255,255,0.04)' : '#f0eee9'),
                   color: isActive ? '#ffffff' : isCompleted ? (dark ? '#6ee7b7' : '#047857') : textMuted,
                   border: 'none',
                 }}

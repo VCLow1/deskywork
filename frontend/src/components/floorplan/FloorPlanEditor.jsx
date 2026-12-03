@@ -748,3 +748,4 @@ export default function FloorPlanEditor({ espaces = [], showToast, showError }) 
     </div>
   );
 }
+

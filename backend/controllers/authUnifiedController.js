@@ -301,35 +301,6 @@ async function issueAndSendEmailVerification({ userId, email, prenom, requestedR
   return { code, emailSent, emailError };
 }
 
-// ── Upload justificatif formateur optionnel si fichier base64 fourni ─────────
-async function uploadOptionalTrainerDocument(uid, filePayload) {
-  if (!filePayload?.base64 || !filePayload?.filename) return null;
-  const cleanName = String(filePayload.filename).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storagePath = `trainers/${uid}/${Date.now()}-${cleanName}`;
-  const buffer = Buffer.from(filePayload.base64, 'base64');
-
-  if (buffer.length > 3 * 1024 * 1024) {
-    return null;
-  }
-
-  for (const bucket of ['coworking-images', 'documents', 'avatars']) {
-    try {
-      const { error: upErr } = await supabaseAdmin.storage
-        .from(bucket)
-        .upload(storagePath, buffer, {
-          contentType: filePayload.contentType || 'application/octet-stream',
-          upsert: true,
-        });
-      if (!upErr) {
-        const { data: pub } = supabaseAdmin.storage.from(bucket).getPublicUrl(storagePath);
-        if (pub?.publicUrl) return pub.publicUrl;
-      }
-    } catch (_) {}
-  }
-
-  return null;
-}
-
 // ── Notifications Super Admin helper ─────────────────────────────────────────
 async function notifySuperAdmins(type, message) {
   try {
@@ -426,31 +397,17 @@ async function persistRegistrationByRole({ userId, email, requestedRole, payload
       .map((s) => s.trim())
       .filter(Boolean);
 
-    let docUrl = payload.justificatif_url ? String(payload.justificatif_url).trim() : '';
-    let photoUrl = payload.photo_url ? String(payload.photo_url).trim() : '';
-
-    if (payload.justificatif_file) {
-      const uploaded = await uploadOptionalTrainerDocument(userId, payload.justificatif_file);
-      if (uploaded) docUrl = uploaded;
-    }
-
-    const certificats = [];
-    if (docUrl) {
-      certificats.push({ titre: payload.justificatif_file?.filename || 'Justificatif formateur', url: docUrl });
-    } else if (payload.justificatif_file?.filename) {
-      certificats.push({ titre: payload.justificatif_file.filename });
-    }
+    const photoUrl = payload.photo_url ? String(payload.photo_url).trim() : '';
 
     profilePatch.specialite = cleanSpec || null;
     profilePatch.biographie = cleanBio || null;
     if (photoUrl) profilePatch.photo_url = photoUrl;
-    if (certificats.length > 0) profilePatch.documents = certificats;
 
     const tpPayload = {
       user_id: userId,
       bio: cleanBio || null,
       domaines: domainesArray,
-      certificats,
+      certificats: [],
       telephone_pro: cleanPhone || null,
       statut_validation: 'en_validation',
       updated_at: new Date().toISOString(),

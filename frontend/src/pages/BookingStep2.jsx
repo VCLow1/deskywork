@@ -6,7 +6,8 @@ import { useSessionUser } from '../hooks/useSessionUser';
 import { useTheme } from '../context/ThemeContext';
 import { bookingApi } from '../services/api';
 import { getBookerNav } from '../utils/roles';
-import { getNextQuarterHourTunis, parseOpeningHours, tunisLocalToISO } from '../utils/format';
+import { getNextQuarterHourTunis, parseOpeningHours, tunisLocalToISO, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, getNextAvailableTunisTimeSlot } from '../utils/format';
+import { getDisplayedSpaceRate, resolveSpaceTaxModes } from '../utils/pricingMath';
 import { spaceTypeLabel } from '../constants/spaceTypes';
 import { getDefaultTunisSlot, getTodayTunisDate } from '../components/floorplan/floorPlanConstants';
 import Money from '../components/common/Money';
@@ -54,15 +55,25 @@ export default function BookingStep2({ session }) {
     (async () => {
       const { data: sp } = await supabase.from('espaces').select('*').eq('id', espaceId).single();
       if (!active || !sp) return;
-      setSpace(sp);
+      let mergedSp = sp;
       if (sp.tenant_id) {
         const { data: tn } = await supabase
           .from('tenants')
-          .select('id, nom, slug, ville, adresse, cover_url, logo_url, horaires_ouverture')
+          .select('id, nom, slug, ville, adresse, cover_url, logo_url, horaires_ouverture, settings')
           .eq('id', sp.tenant_id)
           .maybeSingle();
-        if (active && tn) setCoworking(tn);
+        if (active && tn) {
+          setCoworking(tn);
+          const modes = resolveSpaceTaxModes(sp, tn.settings);
+          mergedSp = {
+            ...sp,
+            tarif_horaire_tax_mode: sp.tarif_horaire_tax_mode || modes.horaire,
+            tarif_journalier_tax_mode: sp.tarif_journalier_tax_mode || modes.journalier,
+            tarif_mensuel_tax_mode: sp.tarif_mensuel_tax_mode || modes.mensuel,
+          };
+        }
       }
+      setSpace(mergedSp);
     })();
     return () => {
       active = false;
@@ -96,6 +107,13 @@ export default function BookingStep2({ session }) {
 
     const startDateTime = tunisLocalToISO(`${date}T${startTime}`);
     const endDateTime = tunisLocalToISO(`${date}T${endTime}`);
+
+    if (isTunisDateTimeInPast(date, startTime)) {
+      setIsAvailable(false);
+      setOccupancy(null);
+      setAvailabilityMessage('Impossible de réserver une date ou un horaire passé.');
+      return;
+    }
 
     if (!startDateTime || !endDateTime || new Date(startDateTime) >= new Date(endDateTime)) {
       setIsAvailable(false);
@@ -162,10 +180,12 @@ export default function BookingStep2({ session }) {
     return Number(((e - s) / 3600000).toFixed(2));
   }, [date, startTime, endTime]);
 
+  const hourlyRateInfo = useMemo(() => getDisplayedSpaceRate(space, 'horaire'), [space]);
+
   const totalEstimate = useMemo(() => {
-    const rate = Number(space?.tarif_horaire || 0);
+    const rate = Number(hourlyRateInfo?.amount || 0);
     return rate * Math.max(0, durationHours);
-  }, [space?.tarif_horaire, durationHours]);
+  }, [hourlyRateInfo?.amount, durationHours]);
 
   const selectedUnitObj = useMemo(
     () => slotsMeta.units_status.find((u) => u.id === selectedUniteId) || null,
@@ -173,6 +193,11 @@ export default function BookingStep2({ session }) {
   );
 
   const handleProceed = () => {
+    if (isTunisDateTimeInPast(date, startTime)) {
+      setIsAvailable(false);
+      setAvailabilityMessage('Impossible de réserver une date ou un horaire passé.');
+      return;
+    }
     const effItemId = itemId || selectedUnitObj?.floor_plan_item_id || '';
     const effItemLabel = itemLabel || selectedUnitObj?.code || selectedUnitObj?.nom || '';
     const qs = new URLSearchParams({
@@ -200,13 +225,23 @@ export default function BookingStep2({ session }) {
       setStartTime(q.start);
       setEndTime(q.end);
     } else if (type === 'day') {
-      setStartTime(openStr);
-      setEndTime(closeStr);
+      const effStart = (date === minDate && isTunisDateTimeInPast(date, openStr)) ? getNextAvailableTunisTimeSlot(15) : openStr;
+      if (effStart >= closeStr) {
+        const q = getNextQuarterHourTunis({ horaires: slotsMeta.horaires, durationMinutes: Math.max(60, slotsMeta.min_duration_minutes || 60) });
+        setDate(q.date);
+        setStartTime(openStr);
+        setEndTime(closeStr);
+      } else {
+        setStartTime(effStart);
+        setEndTime(closeStr);
+      }
     } else if (type === 'morning') {
-      setStartTime(openStr);
+      const effStart = (date === minDate && isTunisDateTimeInPast(date, openStr)) ? getNextAvailableTunisTimeSlot(15) : openStr;
+      setStartTime(effStart);
       setEndTime('13:00');
     } else if (type === 'afternoon') {
-      setStartTime('14:00');
+      const effStart = (date === minDate && isTunisDateTimeInPast(date, '14:00')) ? getNextAvailableTunisTimeSlot(15) : '14:00';
+      setStartTime(effStart);
       setEndTime(closeStr);
     }
   };
@@ -285,7 +320,7 @@ export default function BookingStep2({ session }) {
           <div className="text-left sm:text-right shrink-0">
             <span className="text-xs font-semibold block" style={{ color: textMuted }}>Tarif horaire</span>
             <span className="font-sora font-extrabold text-xl text-[#f95d00]">
-              <Money amount={space.tarif_horaire} zeroLabel="Gratuit" unit="/ h" />
+              <Money amount={hourlyRateInfo.amount} showTaxType={hourlyRateInfo.amount > 0 ? hourlyRateInfo.mode : null} zeroLabel="Gratuit" unit="/ h" />
             </span>
           </div>
         </div>
@@ -321,16 +356,17 @@ export default function BookingStep2({ session }) {
           {/* Raccourcis rapides conformes : Maintenant (quart d'heure) & Journée complète */}
           <div className="flex flex-wrap gap-2">
             {[
-              { id: 'now', label: '⚡ Maintenant (prochain quart d’heure)' },
-              { id: 'morning', label: 'Matinée' },
-              { id: 'afternoon', label: 'Après-midi' },
-              { id: 'day', label: `Journée complète (${slotsMeta.horaires})` },
+              { id: 'now', label: '⚡ Maintenant (prochain quart d’heure)', disabled: false },
+              { id: 'morning', label: 'Matinée', disabled: date === getTodayTunisYmd() && isTunisDateTimeInPast(date, '12:00') },
+              { id: 'afternoon', label: 'Après-midi', disabled: date === getTodayTunisYmd() && isTunisDateTimeInPast(date, '19:00') },
+              { id: 'day', label: `Journée complète (${slotsMeta.horaires})`, disabled: date === getTodayTunisYmd() && isTunisDateTimeInPast(date, '19:00') },
             ].map((p) => (
               <button
                 key={p.id}
                 type="button"
+                disabled={p.disabled}
                 onClick={() => applyPreset(p.id)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all hover:scale-[1.02]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all hover:scale-[1.02] disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{ backgroundColor: subtleBg, color: textMain, border: `1px solid ${cardBorder}` }}
               >
                 {p.label}
@@ -395,6 +431,7 @@ export default function BookingStep2({ session }) {
                   id="start"
                   type="time"
                   required
+                  min={date === getTodayTunisYmd() ? getNowTunisHHMM() : undefined}
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                   className="w-full px-3.5 py-3 rounded-2xl text-sm font-semibold outline-none"
@@ -410,6 +447,7 @@ export default function BookingStep2({ session }) {
                   id="end"
                   type="time"
                   required
+                  min={startTime || undefined}
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                   className="w-full px-3.5 py-3 rounded-2xl text-sm font-semibold outline-none"
@@ -524,7 +562,7 @@ export default function BookingStep2({ session }) {
                   Estimation ({durationHours > 0 ? `${durationHours} h` : 'créneau invalide'}) · Paiement sur place
                 </span>
                 <span className="font-sora font-extrabold text-2xl text-[#f95d00]">
-                  <Money amount={totalEstimate} zeroLabel="Gratuit" />
+                  <Money amount={totalEstimate} showTaxType={totalEstimate > 0 ? hourlyRateInfo.mode : null} zeroLabel="Gratuit" />
                 </span>
               </div>
 

@@ -23,6 +23,60 @@ function computeHTFromTTC(ttc, tvaPct = DEFAULT_TVA_PCT) {
   return roundMillime(m / (1 + safeTva / 100));
 }
 
+function normalizeTaxMode(mode) {
+  return String(mode || '').toUpperCase() === 'HT' ? 'HT' : 'TTC';
+}
+
+function resolveSpaceTaxModes(space, tenantSettings = null) {
+  const fallback = tenantSettings?.espaces_tax_modes?.[space?.id] || space?.tax_modes || {};
+  return {
+    horaire: normalizeTaxMode(space?.tarif_horaire_tax_mode ?? fallback?.horaire ?? 'TTC'),
+    journalier: normalizeTaxMode(space?.tarif_journalier_tax_mode ?? fallback?.journalier ?? 'TTC'),
+    mensuel: normalizeTaxMode(space?.tarif_mensuel_tax_mode ?? fallback?.mensuel ?? 'TTC'),
+  };
+}
+
+function computePairFromInput(value, taxMode, tvaPct = DEFAULT_TVA_PCT) {
+  const safeVal = Math.max(0, roundMillime(value));
+  const mode = normalizeTaxMode(taxMode);
+  if (mode === 'HT') {
+    return { mode, ht: safeVal, ttc: computeTTC(safeVal, tvaPct) };
+  }
+  return { mode, ht: computeHTFromTTC(safeVal, tvaPct), ttc: safeVal };
+}
+
+function getDisplayedSpaceRate(space, period = 'horaire', tenantSettings = null) {
+  const tvaPct = Number.isFinite(Number(space?.tva_pct)) ? Number(space.tva_pct) : DEFAULT_TVA_PCT;
+  const taxModes = resolveSpaceTaxModes(space, tenantSettings);
+  const mode = taxModes[period] || 'TTC';
+  const rawTtcField = period === 'horaire'
+    ? (space?.tarif_horaire ?? space?.tarif_heure)
+    : period === 'journalier'
+      ? (space?.tarif_journalier ?? space?.tarif_journee)
+      : (space?.tarif_mensuel ?? space?.tarif_mois);
+  const rawHtField = period === 'horaire'
+    ? space?.tarif_horaire_ht
+    : period === 'journalier'
+      ? space?.tarif_journalier_ht
+      : space?.tarif_mensuel_ht;
+
+  let ttc = rawTtcField != null ? roundMillime(rawTtcField) : null;
+  let ht = rawHtField != null ? roundMillime(rawHtField) : null;
+  if (ht == null && ttc != null) ht = computeHTFromTTC(ttc, tvaPct);
+  if (ttc == null && ht != null) ttc = computeTTC(ht, tvaPct);
+  ht = ht ?? 0;
+  ttc = ttc ?? 0;
+
+  return {
+    period,
+    mode,
+    ht,
+    ttc,
+    amount: mode === 'HT' ? ht : ttc,
+    tvaPct,
+  };
+}
+
 function checkRateCoherence({
   horaire = 0,
   journalier = 0,
@@ -56,5 +110,9 @@ module.exports = {
   roundMillime,
   computeTTC,
   computeHTFromTTC,
+  normalizeTaxMode,
+  resolveSpaceTaxModes,
+  computePairFromInput,
+  getDisplayedSpaceRate,
   checkRateCoherence,
 };

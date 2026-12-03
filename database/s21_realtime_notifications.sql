@@ -18,3 +18,4 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
   END IF;
 END $$;
+

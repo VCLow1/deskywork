@@ -1,7 +1,7 @@
 // models/availabilitySummary.js — Source unique de vérité pour la disponibilité (Accueil / Tunnel / Plan 2D)
 const { loadSpaceUnitsForTenant, SHARED_SPACE_TYPES } = require('./bookingAvailability');
 const { listActiveHolds } = require('./bookingHolds');
-const { computeHTFromTTC, DEFAULT_TVA_PCT, roundMillime } = require('./pricingMath');
+const { computeHTFromTTC, computeTTC, DEFAULT_TVA_PCT, roundMillime, resolveSpaceTaxModes } = require('./pricingMath');
 
 function safeParseNotes(notes) {
   if (!notes) return null;
@@ -168,6 +168,10 @@ async function computeTenantLiveAvailability(
     const hourlyTTC = roundMillime(esp.tarif_horaire || 0);
     const hourlyHT = esp.tarif_horaire_ht != null ? roundMillime(esp.tarif_horaire_ht) : computeHTFromTTC(hourlyTTC, tvaPct);
     const dailyTTC = esp.tarif_journalier != null ? roundMillime(esp.tarif_journalier) : roundMillime(hourlyTTC * 8);
+    const dailyHT = esp.tarif_journalier_ht != null ? roundMillime(esp.tarif_journalier_ht) : computeHTFromTTC(dailyTTC, tvaPct);
+    const monthlyTTC = esp.tarif_mensuel != null ? roundMillime(esp.tarif_mensuel) : 0;
+    const monthlyHT = esp.tarif_mensuel_ht != null ? roundMillime(esp.tarif_mensuel_ht) : (monthlyTTC > 0 ? computeHTFromTTC(monthlyTTC, tvaPct) : 0);
+    const taxModes = resolveSpaceTaxModes(esp, settings);
     const spaceUnits = unitesBySpace.get(esp.id) || [];
     const activeBookings = bookingsBySpace.get(esp.id) || [];
     const spaceHolds = holdsBySpace.get(esp.id) || [];
@@ -291,8 +295,15 @@ async function computeTenantLiveAvailability(
       is_shared: isShared,
       tarif_horaire: hourlyTTC,
       tarif_horaire_ht: hourlyHT,
-      tva_pct: tvaPct,
+      tarif_horaire_tax_mode: taxModes.horaire,
       tarif_journalier: dailyTTC,
+      tarif_journalier_ht: dailyHT,
+      tarif_journalier_tax_mode: taxModes.journalier,
+      tarif_mensuel: monthlyTTC,
+      tarif_mensuel_ht: monthlyHT,
+      tarif_mensuel_tax_mode: taxModes.mensuel,
+      tarifs_actifs: esp.tarifs_actifs || { horaire: true, journalier: dailyTTC > 0, mensuel: monthlyTTC > 0 },
+      tva_pct: tvaPct,
       photo_url: photos[0] || null,
       photos,
       equipements: Array.isArray(esp.equipements) ? esp.equipements : [],

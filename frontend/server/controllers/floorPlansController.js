@@ -580,9 +580,9 @@ function enrichPlansForClientOrLive({
           contract_subscription_id: activeContract.id,
           ...(isAdmin
             ? {
-                occupied_by: activeContract.member_name || 'Contrat longue durée',
-                contract_end_date: activeContract.date_fin || null,
-              }
+              occupied_by: activeContract.member_name || 'Contrat longue durée',
+              contract_end_date: activeContract.date_fin || null,
+            }
             : {}),
         };
       }
@@ -1065,7 +1065,7 @@ async function getLiveFloorPlanStatus(req, res) {
           member_name: s.profiles ? `${s.profiles.prenom || ''} ${s.profiles.nom || ''}`.trim() : 'Contrat actif',
         });
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const enriched = enrichPlansForClientOrLive({
       plans,
@@ -1292,10 +1292,19 @@ async function getPublicSpacesLive(req, res) {
         return diff !== 0 ? diff : a.tarif_horaire - b.tarif_horaire;
       });
 
+    const [sqlSvcRes, sqlResRes] = await Promise.all([
+      supabaseAdmin.from('services_additionnels').select('*').eq('tenant_id', tenant.id).then((r) => r).catch(() => ({ error: true })),
+      supabaseAdmin.from('ressources').select('*').eq('tenant_id', tenant.id).then((r) => r).catch(() => ({ error: true })),
+    ]);
+
     const saasPack = tenant.settings?.saas_pack || 'essentiel';
     const freeSpaces = unifiedAvail.summary.free_spaces;
-    const rawServices = Array.isArray(tenant.settings?.services) ? tenant.settings.services : [];
-    const rawRessources = Array.isArray(tenant.settings?.ressources) ? tenant.settings.ressources : [];
+    const rawServices = !sqlSvcRes?.error && Array.isArray(sqlSvcRes?.data)
+      ? sqlSvcRes.data
+      : (Array.isArray(tenant.settings?.services_additionnels) ? tenant.settings.services_additionnels : (Array.isArray(tenant.settings?.services) ? tenant.settings.services : []));
+    const rawRessources = !sqlResRes?.error && Array.isArray(sqlResRes?.data)
+      ? sqlResRes.data
+      : (Array.isArray(tenant.settings?.ressources) ? tenant.settings.ressources : []);
     const tvaDefautPct = Number(tenant.settings?.tva_defaut_pct ?? 19);
 
     res.json({

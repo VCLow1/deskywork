@@ -317,3 +317,64 @@ export function tunisLocalToISO(value) {
   const v = value.length === 16 ? `${value}:00` : value;
   return new Date(`${v}+01:00`).toISOString();
 }
+
+/** Date du jour au format YYYY-MM-DD dans le fuseau Africa/Tunis. */
+export function getTodayTunisYmd(nowMs = Date.now()) {
+  return getTunisDateKey(nowMs);
+}
+
+/** Heure actuelle au format HH:mm (24h) dans le fuseau Africa/Tunis. */
+export function getNowTunisHHMM(nowMs = Date.now()) {
+  const { hour, minute } = getTunisHourMinute(nowMs);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+/** Borne minimale pour un champ <input type="datetime-local"> en Africa/Tunis. */
+export function getMinDateTimeLocalTunis(nowMs = Date.now()) {
+  return `${getTodayTunisYmd(nowMs)}T${getNowTunisHHMM(nowMs)}`;
+}
+
+/** Vrai si une date YYYY-MM-DD est strictement antérieure à aujourd'hui (Africa/Tunis). */
+export function isTunisDateInPast(ymd, nowMs = Date.now()) {
+  if (!ymd) return false;
+  const clean = String(ymd).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+  return clean < getTodayTunisYmd(nowMs);
+}
+
+/**
+ * Vrai si un couple (date YYYY-MM-DD, heure HH:mm) ou une chaîne datetime-local / ISO
+ * en Africa/Tunis est strictement antérieur à l'instant présent.
+ */
+export function isTunisDateTimeInPast(dateOrIso, timeHHMM = null, nowMs = Date.now()) {
+  if (!dateOrIso) return false;
+  let targetMs = NaN;
+  if (timeHHMM != null) {
+    const cleanDate = String(dateOrIso).slice(0, 10);
+    const cleanTime = String(timeHHMM).slice(0, 5);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !/^\d{2}:\d{2}$/.test(cleanTime)) return false;
+    targetMs = new Date(`${cleanDate}T${cleanTime}:00+01:00`).getTime();
+  } else {
+    const raw = String(dateOrIso).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return raw < getTodayTunisYmd(nowMs);
+    }
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+      const normalized = raw.length === 16 ? `${raw}:00` : raw;
+      targetMs = new Date(`${normalized}+01:00`).getTime();
+    } else {
+      targetMs = new Date(raw).getTime();
+    }
+  }
+  if (Number.isNaN(targetMs)) return false;
+  return targetMs < nowMs;
+}
+
+/** Retourne le prochain créneau HH:mm disponible aujourd'hui (arrondi au pas supérieur). */
+export function getNextAvailableTunisTimeSlot(stepMinutes = 30, nowMs = Date.now()) {
+  const { hour, minute } = getTunisHourMinute(nowMs);
+  const step = Math.max(5, Number(stepMinutes) || 30);
+  const nextMin = Math.ceil((hour * 60 + minute + 1) / step) * step;
+  const clamped = Math.min(23 * 60 + 45, nextMin);
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}

@@ -6,7 +6,8 @@ import { useSessionUser } from '../hooks/useSessionUser';
 import { useTheme } from '../context/ThemeContext';
 import { guestApi, floorPlansApi, memberPortalApi } from '../services/api';
 import { getBookerNav } from '../utils/roles';
-import { formatPriceOrFree, getNextQuarterHourTunis, parseOpeningHours } from '../utils/format';
+import { formatPriceOrFree, getNextQuarterHourTunis, parseOpeningHours, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, getNextAvailableTunisTimeSlot } from '../utils/format';
+import { getDisplayedSpaceRate } from '../utils/pricingMath';
 import { spaceTypeLabel, EQUIPMENTS } from '../constants/spaceTypes';
 import { getDefaultTunisSlot, getTodayTunisDate } from '../components/floorplan/floorPlanConstants';
 import Money from '../components/common/Money';
@@ -376,8 +377,9 @@ export default function BookingStep1({ session }) {
     };
   }, [filteredCoworkings, userCoords]);
 
-  // ── Phase 2 : Chargement temps réel des espaces + Plan 2D du coworking sélectionné ──
-  const slotInvalid = slotMode === 'custom' && slotStart >= slotEnd;
+  // ── Phase 2 : Calendrier / Créneau ──
+  const slotInPast = slotMode === 'custom' && isTunisDateTimeInPast(slotDate, slotStart);
+  const slotInvalid = slotMode === 'custom' && (slotStart >= slotEnd || slotInPast);
 
   const fetchLiveSpaces = useCallback(
     async ({ silent = false } = {}) => {
@@ -463,14 +465,45 @@ export default function BookingStep1({ session }) {
   const openingHoursStr = liveData?.tenant?.horaires_ouverture || '08:00 - 20:00';
   const minDurationMin = Number(liveData?.tenant?.min_duration_minutes || 60);
   const parsedHours = useMemo(() => parseOpeningHours(openingHoursStr), [openingHoursStr]);
-  const startHoursOptions = useMemo(
-    () => buildHalfHourList(parsedHours.openHour, parsedHours.openMin, parsedHours.closeHour, parsedHours.closeMin, false),
-    [parsedHours]
-  );
-  const endHoursOptions = useMemo(
-    () => buildHalfHourList(parsedHours.openHour, parsedHours.openMin, parsedHours.closeHour, parsedHours.closeMin, true),
-    [parsedHours]
-  );
+  const todayTunis = getTodayTunisYmd();
+  const nowTunisHHMM = getNowTunisHHMM();
+  const isTodaySelected = slotDate === todayTunis;
+
+  const startHoursOptions = useMemo(() => {
+    const all = buildHalfHourList(parsedHours.openHour, parsedHours.openMin, parsedHours.closeHour, parsedHours.closeMin, false);
+    if (!isTodaySelected) return all;
+    const futureOnly = all.filter((h) => !isTunisDateTimeInPast(slotDate, h));
+    return futureOnly.length > 0 ? futureOnly : all;
+  }, [parsedHours, isTodaySelected, slotDate, nowTunisHHMM]);
+
+  const endHoursOptions = useMemo(() => {
+    const all = buildHalfHourList(parsedHours.openHour, parsedHours.openMin, parsedHours.closeHour, parsedHours.closeMin, true);
+    if (!isTodaySelected) return all;
+    return all.filter((h) => h > slotStart && !isTunisDateTimeInPast(slotDate, h));
+  }, [parsedHours, isTodaySelected, slotDate, slotStart, nowTunisHHMM]);
+
+  useEffect(() => {
+    if (slotMode !== 'custom') return;
+    if (slotDate && slotDate < todayTunis) {
+      setSlotDate(todayTunis);
+      return;
+    }
+    if (isTodaySelected && isTunisDateTimeInPast(slotDate, slotStart)) {
+      const nextValid = startHoursOptions.find((h) => !isTunisDateTimeInPast(slotDate, h));
+      if (nextValid) {
+        setSlotStart(nextValid);
+        const [nh, nm] = nextValid.split(':').map(Number);
+        const closeMinTotal = parsedHours.closeHour * 60 + parsedHours.closeMin;
+        const nextEndMin = Math.min(closeMinTotal, nh * 60 + nm + Math.max(60, minDurationMin));
+        setSlotEnd(`${String(Math.floor(nextEndMin / 60)).padStart(2, '0')}:${String(nextEndMin % 60).padStart(2, '0')}`);
+      } else {
+        const q = getNextQuarterHourTunis({ horaires: openingHoursStr, durationMinutes: Math.max(60, minDurationMin) });
+        setSlotDate(q.date);
+        setSlotStart(q.start);
+        setSlotEnd(q.end);
+      }
+    }
+  }, [slotMode, slotDate, slotStart, todayTunis, isTodaySelected, startHoursOptions, parsedHours, minDurationMin, openingHoursStr]);
 
   const handleSelectNowQuarter = () => {
     const qSlot = getNextQuarterHourTunis({ horaires: openingHoursStr, durationMinutes: Math.max(60, minDurationMin) });
@@ -484,8 +517,21 @@ export default function BookingStep1({ session }) {
     const openStr = `${String(parsedHours.openHour).padStart(2, '0')}:${String(parsedHours.openMin).padStart(2, '0')}`;
     const closeStr = `${String(parsedHours.closeHour).padStart(2, '0')}:${String(parsedHours.closeMin).padStart(2, '0')}`;
     setSlotMode('custom');
-    setSlotStart(openStr);
-    setSlotEnd(closeStr);
+    if (isTodaySelected && isTunisDateTimeInPast(slotDate, openStr)) {
+      const nextSlot = getNextAvailableTunisTimeSlot(15);
+      if (nextSlot < closeStr) {
+        setSlotStart(nextSlot);
+        setSlotEnd(closeStr);
+      } else {
+        const q = getNextQuarterHourTunis({ horaires: openingHoursStr, durationMinutes: Math.max(60, minDurationMin) });
+        setSlotDate(q.date);
+        setSlotStart(openStr);
+        setSlotEnd(closeStr);
+      }
+    } else {
+      setSlotStart(openStr);
+      setSlotEnd(closeStr);
+    }
   };
 
   const handleQuickDuration = (hours) => {
@@ -512,6 +558,10 @@ export default function BookingStep1({ session }) {
   }, [activeSlot.date, activeSlot.start, activeSlot.end]);
 
   const handleBookDirect = (space, itemId = '', itemLabel = '', uniteId = '') => {
+    if (isTunisDateTimeInPast(activeSlot.date, activeSlot.start)) {
+      setSpacesError('Impossible de réserver un créneau dans le passé. Veuillez sélectionner une date ou un horaire futur.');
+      return;
+    }
     const chosenUnit = uniteId
       ? { id: uniteId, code: itemLabel, floor_plan_item_id: itemId }
       : selectedUnitBySpace[space.id || space.space_id] || null;
@@ -734,7 +784,13 @@ export default function BookingStep1({ session }) {
               {c.min_tarif_horaire != null ? 'À partir de' : 'Tarification'}
             </span>
             <span className="font-sora font-extrabold text-base text-[#f95d00]">
-              {c.min_tarif_horaire != null ? formatPriceOrFree(c.min_tarif_horaire, { zeroLabel: 'Gratuit', unit: '/ h' }) : 'Sur créneau'}
+              {c.min_tarif_horaire != null
+                ? formatPriceOrFree(c.min_tarif_horaire, {
+                    zeroLabel: 'Gratuit',
+                    showTaxType: c.min_tarif_horaire_tax_mode || 'TTC',
+                    unit: '/ h',
+                  })
+                : 'Sur créneau'}
             </span>
           </div>
 
@@ -1454,9 +1510,12 @@ export default function BookingStep1({ session }) {
                     className="w-full px-3 py-2 rounded-xl text-sm font-semibold outline-none"
                     style={{ backgroundColor: subtleBg, color: textMain, border: `1px solid ${cardBorder}` }}
                   >
-                    {startHoursOptions.map((h) => (
-                      <option key={h} value={h}>{h}</option>
-                    ))}
+                    {startHoursOptions.map((h) => {
+                      const disabledPast = isTodaySelected && isTunisDateTimeInPast(slotDate, h);
+                      return (
+                        <option key={h} value={h} disabled={disabledPast}>{h}</option>
+                      );
+                    })}
                   </select>
                 </div>
                 <div>
@@ -1513,7 +1572,9 @@ export default function BookingStep1({ session }) {
 
             {slotInvalid && (
               <p className="text-xs font-bold text-red-500 m-0">
-                L&apos;heure de fin doit être postérieure à l&apos;heure de début.
+                {slotInPast
+                  ? 'Impossible de réserver une date ou un horaire passé.'
+                  : "L'heure de fin doit être postérieure à l'heure de début."}
               </p>
             )}
           </div>
@@ -1756,14 +1817,28 @@ export default function BookingStep1({ session }) {
                               <h3 className="font-sora font-bold text-lg m-0 leading-snug" style={{ color: textMain }}>
                                 {space.nom}
                               </h3>
-                              <div className="text-right shrink-0">
-                                <span className="font-sora font-extrabold text-lg text-[#f95d00] block leading-none">
-                                  <Money amount={space.tarif_horaire} zeroLabel="Gratuit" />
-                                </span>
-                                {Number(space.tarif_horaire || 0) > 0 && (
-                                  <span className="text-xs" style={{ color: textMuted }}>/ heure</span>
-                                )}
-                              </div>
+                              {(() => {
+                                const rateH = getDisplayedSpaceRate(space, 'horaire');
+                                const rateJ = getDisplayedSpaceRate(space, 'journalier');
+                                const rateM = getDisplayedSpaceRate(space, 'mensuel');
+                                return (
+                                  <div className="text-right shrink-0">
+                                    <span className="font-sora font-extrabold text-lg text-[#f95d00] block leading-none">
+                                      <Money amount={rateH.amount} showTaxType={rateH.mode} zeroLabel="Gratuit" />
+                                    </span>
+                                    {rateH.amount > 0 && (
+                                      <span className="text-xs block" style={{ color: textMuted }}>/ heure</span>
+                                    )}
+                                    {(rateJ.isActive || rateM.isActive) && (
+                                      <span className="text-[11px] font-semibold block mt-0.5" style={{ color: textMuted }}>
+                                        {rateJ.isActive ? `${formatPriceOrFree(rateJ.amount, { showTaxType: rateJ.mode, unit: '/j' })}` : ''}
+                                        {rateJ.isActive && rateM.isActive ? ' · ' : ''}
+                                        {rateM.isActive ? `${formatPriceOrFree(rateM.amount, { showTaxType: rateM.mode, unit: '/mois' })}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
 
                             <p className="text-xs leading-relaxed m-0" style={{ color: textMuted }}>
@@ -1888,7 +1963,14 @@ export default function BookingStep1({ session }) {
                                 boxShadow: '0 6px 16px rgba(249,93,0,0.28)',
                               }}
                             >
-                              Réserver ({formatPriceOrFree((space.tarif_horaire || 0) * durationHours, { zeroLabel: 'Gratuit' })}) →
+                              {(() => {
+                                const rateH = getDisplayedSpaceRate(space, 'horaire');
+                                return (
+                                  <>
+                                    Réserver ({formatPriceOrFree(rateH.amount * durationHours, { zeroLabel: 'Gratuit', showTaxType: rateH.amount > 0 ? rateH.mode : null })}) →
+                                  </>
+                                );
+                              })()}
                             </button>
                           ) : (
                             <button

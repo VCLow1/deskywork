@@ -12,6 +12,7 @@ import {
   tunisLocalToISO,
   buildCancellationPolicyMessage,
   downloadBookingIcs,
+  isTunisDateTimeInPast,
 } from '../utils/format';
 import { spaceTypeLabel } from '../constants/spaceTypes';
 import { playNotificationSound } from '../utils/notificationSound';
@@ -174,6 +175,10 @@ export default function BookingStep3({ session }) {
   // Verrouillage automatique 5 min dès l'entrée sur l'étape 3 (RM-08)
   useEffect(() => {
     if (!space || submittedBooking) return undefined;
+    if (isTunisDateTimeInPast(date, start)) {
+      setHoldError('Impossible de réserver une date ou un horaire passé. Veuillez revenir choisir un créneau futur.');
+      return undefined;
+    }
     let active = true;
     const startDateTime = tunisLocalToISO(`${date}T${start}`);
     const endDateTime = tunisLocalToISO(`${date}T${end}`);
@@ -298,6 +303,10 @@ export default function BookingStep3({ session }) {
 
   const handleConfirmBooking = async () => {
     setErrorMsg('');
+    if (date && start && isTunisDateTimeInPast(date, start)) {
+      setErrorMsg('Impossible de réserver une date ou un horaire passé. Veuillez revenir choisir un créneau futur.');
+      return;
+    }
     if (holdExpired || holdError) {
       setErrorMsg('Le verrou temporaire de 5 minutes a expiré ou le créneau est indisponible. Veuillez choisir à nouveau un horaire.');
       return;

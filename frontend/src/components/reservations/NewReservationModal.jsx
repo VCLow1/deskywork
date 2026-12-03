@@ -1,7 +1,7 @@
 // components/reservations/NewReservationModal.jsx — Modale 11 étapes complète Admin Réservations (LOT 3)
 import React, { useState, useEffect, useMemo } from 'react';
 import { bookingApi, tenantAdminApi } from '../../services/api';
-import { formatDateDMY, tunisLocalToISO } from '../../utils/format';
+import { formatDateDMY, tunisLocalToISO, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, getNextAvailableTunisTimeSlot } from '../../utils/format';
 import { normalizeTunisianPhone, validateTunisianPhone } from '../../utils/tunisianPhone';
 import { DEFAULT_TVA_PCT, computeTTC, computeHTFromTTC, roundMillime } from '../../utils/pricingMath';
 import TunisianPhoneInput from '../common/TunisianPhoneInput';
@@ -34,7 +34,16 @@ export default function NewReservationModal({
   initialDate = '',
 }) {
   const isManager = ['admin', 'super_admin'].includes(String(userRole || '').toLowerCase());
-  const todayYmd = new Date().toISOString().slice(0, 10);
+  const todayYmd = getTodayTunisYmd();
+  const defaultTodayStart = useMemo(() => {
+    const nextSlot = getNextAvailableTunisTimeSlot(30);
+    return nextSlot < '09:00' ? '09:00' : nextSlot;
+  }, []);
+  const defaultTodayEnd = useMemo(() => {
+    const [hh, mm] = defaultTodayStart.split(':').map(Number);
+    const total = Math.min(22 * 60, (hh || 9) * 60 + (mm || 0) + 180);
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  }, [defaultTodayStart]);
 
   // Données chargées
   const [personnes, setPersonnes] = useState([]);
@@ -54,9 +63,9 @@ export default function NewReservationModal({
   // Étape 2-10
   const [espaceId, setEspaceId] = useState(initialEspaceId || '');
   const [uniteId, setUniteId] = useState('');
-  const [date, setDate] = useState(initialDate || todayYmd);
-  const [heureDebut, setHeureDebut] = useState('09:00');
-  const [heureFin, setHeureFin] = useState('12:00');
+  const [date, setDate] = useState(initialDate && initialDate >= todayYmd ? initialDate : todayYmd);
+  const [heureDebut, setHeureDebut] = useState(defaultTodayStart);
+  const [heureFin, setHeureFin] = useState(defaultTodayEnd);
   const [nbParticipants, setNbParticipants] = useState(1);
   const [telephoneContact, setTelephoneContact] = useState('');
   const [selectedServices, setSelectedServices] = useState([]); // { id, nom, prix_ht, quantite }
@@ -68,7 +77,6 @@ export default function NewReservationModal({
   const [notes, setNotes] = useState('');
   const [confirmationManuelle, setConfirmationManuelle] = useState(false);
   const [delaiConfirmationH, setDelaiConfirmationH] = useState(2);
-  const [motifRetroactif, setMotifRetroactif] = useState('');
   const [overrideConflit, setOverrideConflit] = useState(false);
 
   // Soumission & conflits
@@ -81,7 +89,7 @@ export default function NewReservationModal({
     setError('');
     setConflictAlternatives(null);
     if (initialEspaceId) setEspaceId(initialEspaceId);
-    if (initialDate) setDate(initialDate);
+    if (initialDate && initialDate >= todayYmd) setDate(initialDate);
 
     Promise.all([
       tenantAdminApi.getClientsOverview().catch(() => ({ personnes: [] })),
@@ -169,12 +177,7 @@ export default function NewReservationModal({
   }, [selectedEspace, heureDebut, heureFin, selectedServices]);
 
   const isPastSlot = useMemo(() => {
-    try {
-      const iso = tunisLocalToISO(`${date}T${heureDebut}`);
-      return new Date(iso).getTime() < Date.now() - 5 * 60 * 1000;
-    } catch {
-      return false;
-    }
+    return isTunisDateTimeInPast(date, heureDebut);
   }, [date, heureDebut]);
 
   if (!isOpen) return null;
@@ -218,12 +221,12 @@ export default function NewReservationModal({
       return;
     }
 
-    if (isPastSlot && !isManager) {
-      setError('Seul un Responsable peut effectuer une saisie rétroactive.');
+    if (isPastSlot) {
+      setError('Impossible de créer une réservation sur une date ou un horaire passé.');
       return;
     }
-    if (isPastSlot && !String(motifRetroactif || '').trim()) {
-      setError('Un motif obligatoire est requis pour toute saisie rétroactive.');
+    if (heureDebut >= heureFin) {
+      setError("L'heure de fin doit être postérieure à l'heure de début.");
       return;
     }
 
@@ -249,7 +252,6 @@ export default function NewReservationModal({
         confirmation_manuelle: confirmationManuelle,
         delai_confirmation_heures: delaiConfirmationH,
         override_conflit: isManager ? overrideConflit : false,
-        motif_retroactif: isPastSlot ? motifRetroactif : '',
         ...(createInlineInvite
           ? {
             new_invite: {
@@ -518,15 +520,15 @@ export default function NewReservationModal({
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
             <div>
               <label className="block text-xs font-bold mb-1">Date *</label>
-              <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
+              <input type="date" required min={todayYmd} value={date} onChange={(e) => setDate(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
             </div>
             <div>
               <label className="block text-xs font-bold mb-1">Début *</label>
-              <input type="time" required value={heureDebut} onChange={(e) => setHeureDebut(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
+              <input type="time" required min={date === todayYmd ? getNowTunisHHMM() : undefined} value={heureDebut} onChange={(e) => setHeureDebut(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
             </div>
             <div>
               <label className="block text-xs font-bold mb-1">Fin *</label>
-              <input type="time" required value={heureFin} onChange={(e) => setHeureFin(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
+              <input type="time" required min={heureDebut || undefined} value={heureFin} onChange={(e) => setHeureFin(e.target.value)} className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs" />
             </div>
             <div>
               <label className="block text-xs font-bold mb-1">
@@ -717,23 +719,10 @@ export default function NewReservationModal({
           </div>
         </section>
 
-        {/* Garde Responsable rétroactif / override */}
-        {(isPastSlot || isManager) && isManager && (
+        {/* Garde Responsable override conflit */}
+        {isManager && (
           <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2 text-xs">
             <p className="font-bold text-amber-900">Contrôles Responsable</p>
-            {isPastSlot && (
-              <div>
-                <label className="block font-semibold mb-1">Motif de saisie rétroactive *</label>
-                <input
-                  type="text"
-                  required
-                  value={motifRetroactif}
-                  onChange={(e) => setMotifRetroactif(e.target.value)}
-                  placeholder="Ex : Régularisation client venu hier matin…"
-                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs"
-                />
-              </div>
-            )}
             <label className="flex items-center gap-2 font-semibold cursor-pointer">
               <input type="checkbox" checked={overrideConflit} onChange={(e) => setOverrideConflit(e.target.checked)} className="accent-[#f95d00]" />
               <span>Déroger à un éventuel conflit horaire (Responsable uniquement)</span>

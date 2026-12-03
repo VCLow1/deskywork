@@ -43,31 +43,43 @@ const DEFAULT_TARIFS = [
 
 async function findActiveTarif(typeAbonnement, planTarifaire, tenantId, typeEspace) {
   const today = todayISO();
-  try {
-    let q = supabaseAdmin
-      .from('tarifs_abonnements')
-      .select('*')
-      .eq('type_abonnement', typeAbonnement)
-      .eq('plan_tarifaire', planTarifaire)
-      .eq('actif', true)
-      .lte('date_debut', today);
-    if (tenantId) q = q.eq('tenant_id', tenantId);
-    const { data, error } = await q.order('date_debut', { ascending: false });
-    if (!error && data && data.length > 0) {
-      const active = data.filter((t) => !t.date_fin || t.date_fin >= today);
-      if (active.length > 0) {
-        if (typeEspace) {
-          return (
-            active.find((t) => t.type_espace === typeEspace)
-            || active.find((t) => !t.type_espace)
-            || null
-          );
+  const tryLookup = async (targetPlan) => {
+    try {
+      let q = supabaseAdmin
+        .from('tarifs_abonnements')
+        .select('*')
+        .eq('type_abonnement', typeAbonnement)
+        .eq('plan_tarifaire', targetPlan)
+        .eq('actif', true)
+        .lte('date_debut', today);
+      if (tenantId) q = q.eq('tenant_id', tenantId);
+      const { data, error } = await q.order('date_debut', { ascending: false });
+      if (!error && data && data.length > 0) {
+        const active = data.filter((t) => !t.archived_at && (!t.date_fin || t.date_fin >= today));
+        if (active.length > 0) {
+          if (typeEspace) {
+            return (
+              active.find((t) => t.type_espace === typeEspace)
+              || active.find((t) => !t.type_espace)
+              || null
+            );
+          }
+          return active.find((t) => !t.type_espace) || active[0];
         }
-        return active.find((t) => !t.type_espace) || active[0];
       }
+    } catch (err) {
+      console.warn('findActiveTarif fallback due to error:', err.message);
     }
-  } catch (err) {
-    console.warn('findActiveTarif fallback due to error:', err.message);
+    return null;
+  };
+
+  if (tenantId) {
+    const exactMatch = await tryLookup(planTarifaire);
+    if (exactMatch) return exactMatch;
+    if (planTarifaire !== 'standard') {
+      const stdMatch = await tryLookup('standard');
+      if (stdMatch) return stdMatch;
+    }
   }
   return (
     DEFAULT_TARIFS.find((t) => t.type_abonnement === typeAbonnement && t.plan_tarifaire === planTarifaire)

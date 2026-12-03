@@ -6,21 +6,32 @@ const MAX_FALLBACK_LOGS = 120;
 async function logActivity({
   tenantId,
   req = null,
+  user = null,
   action,
-  entityType,
+  entityType = null,
+  entiteType = null,
   entityId = null,
+  entiteId = null,
   entityLabel = '',
+  details = '',
   beforeData = null,
+  avant = null,
   afterData = null,
+  apres = null,
   metadata = {},
 } = {}) {
-  if (!tenantId || !action || !entityType) return null;
+  const resolvedEntityType = entityType || entiteType;
+  const resolvedEntityId = entityId ?? entiteId;
+  const resolvedLabel = entityLabel || details || '';
+  const resolvedBefore = beforeData ?? avant ?? null;
+  const resolvedAfter = afterData ?? apres ?? null;
+  if (!tenantId || !action || !resolvedEntityType) return null;
 
-  const actorId = req?.user?.id || req?.profile?.id || null;
+  const actorId = req?.user?.id || req?.profile?.id || user?.id || null;
   const actorName = req?.profile
     ? `${req.profile.prenom || ''} ${req.profile.nom || ''}`.trim() || req.profile.email || 'Administrateur'
-    : 'Système';
-  const actorRole = req?.profile?.role || 'system';
+    : (user ? `${user.prenom || ''} ${user.nom || ''}`.trim() || user.email || 'Administrateur' : 'Système');
+  const actorRole = req?.profile?.role || user?.role || 'system';
   const nowIso = new Date().toISOString();
 
   const row = {
@@ -29,11 +40,11 @@ async function logActivity({
     actor_name: actorName,
     actor_role: actorRole,
     action,
-    entity_type: entityType,
-    entity_id: entityId != null ? String(entityId) : null,
-    entity_label: String(entityLabel || ''),
-    before_data: beforeData || null,
-    after_data: afterData || null,
+    entity_type: resolvedEntityType,
+    entity_id: resolvedEntityId != null ? String(resolvedEntityId) : null,
+    entity_label: String(resolvedLabel || ''),
+    before_data: resolvedBefore,
+    after_data: resolvedAfter,
     metadata: metadata && typeof metadata === 'object' ? metadata : {},
     created_at: nowIso,
   };

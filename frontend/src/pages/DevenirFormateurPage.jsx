@@ -3,8 +3,6 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import { guestApi } from '../services/api/guests';
-import { API_URL } from '../services/api';
-import { supabase } from '../supabaseClient';
 
 export default function DevenirFormateurPage({ session }) {
   const [form, setForm] = useState({
@@ -15,12 +13,9 @@ export default function DevenirFormateurPage({ session }) {
     password: '',
     specialite: '',
     biographie: '',
-    documents: '',
     tenant_id: '',
   });
   const [establishments, setEstablishments] = useState([]);
-  const [uploadingDoc, setUploadingDoc] = useState(false);
-  const [uploadedFileName, setUploadedFileName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
@@ -41,50 +36,6 @@ export default function DevenirFormateurPage({ session }) {
       }));
     }
   }, [session]);
-
-  const handleFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingDoc(true);
-    setError('');
-    try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const base64 = reader.result.split(',')[1];
-          const { data: { session: s } } = await supabase.auth.getSession();
-          if (s?.access_token) {
-            const res = await fetch(`${API_URL}/api/upload`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${s.access_token}`,
-              },
-              body: JSON.stringify({ file: base64, filename: file.name, contentType: file.type }),
-            });
-            const data = await res.json();
-            if (res.ok && data.url) {
-              setForm((f) => ({ ...f, documents: data.url }));
-              setUploadedFileName(file.name);
-              setUploadingDoc(false);
-              return;
-            }
-          }
-          // Sans session connectée : on conserve le nom du justificatif + taille pour soumission
-          setForm((f) => ({ ...f, documents: `${file.name} (${Math.round(file.size / 1024)} Ko)` }));
-          setUploadedFileName(file.name);
-        } catch (err) {
-          setError(err.message);
-        } finally {
-          setUploadingDoc(false);
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch (err) {
-      setError(err.message);
-      setUploadingDoc(false);
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -253,24 +204,6 @@ export default function DevenirFormateurPage({ session }) {
                 placeholder="Présentez votre parcours, votre expérience pédagogique et vos thématiques d'intervention..."
                 className="form-input"
               />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Documents / Certifications (CV, diplôme, références)</label>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <input
-                  type="text"
-                  value={form.documents}
-                  onChange={(e) => setForm((f) => ({ ...f, documents: e.target.value }))}
-                  placeholder="Ex: Certification PMP, Lien CV / LinkedIn ou nom du document"
-                  className="form-input flex-1"
-                />
-                <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                  <span className="material-symbols-outlined text-[18px]">upload_file</span>
-                  {uploadingDoc ? 'Envoi…' : (uploadedFileName ? uploadedFileName : 'Joindre un fichier')}
-                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" className="hidden" onChange={handleFileUpload} />
-                </label>
-              </div>
             </div>
 
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">

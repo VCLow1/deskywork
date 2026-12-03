@@ -71,7 +71,7 @@ function resolveNotificationTarget(n, role) {
   if (type.includes('formation') || type.includes('inscription')) {
     return isTrainer ? '/trainer/formations' : isAdmin ? '/admin/formations' : '/dashboard/formations';
   }
-  if (type.includes('abonnement')) return '/dashboard/subscription';
+  if (type.includes('abonnement')) return isAdmin ? '/admin/abonnements?tab=demandes' : '/dashboard/abonnement';
   if (type.includes('message')) return isAdmin ? '/admin/messages' : isTrainer ? '/trainer/messages' : '/dashboard/messages?tab=messages';
   return isAdmin ? '/admin/dashboard' : isTrainer ? '/trainer-dashboard' : '/dashboard';
 }

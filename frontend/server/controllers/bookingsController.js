@@ -21,6 +21,7 @@ const { parseOpeningHoursRange } = require('../models/walkinBilling');
 const { createBookingHold, releaseBookingHold } = require('../models/bookingHolds');
 const {
   isManagerRole,
+  assertNotInPast,
   assertManagerGuards,
   getTenantTamponMinutes,
   loadSpaceUnitsForTenant,
@@ -310,13 +311,14 @@ async function createBooking(req, res) {
     if (new Date(date_debut) >= new Date(date_fin)) {
       return res.status(400).json({ error: 'date_fin doit être postérieure à date_debut.' });
     }
+    assertNotInPast(date_debut);
 
-    // Gardes Responsable (saisie rétroactive + dérogation conflit)
+    // Contrôle strict date/heure non passée + gardes Responsable (dérogation conflit)
+    assertNotInPast(date_debut);
     assertManagerGuards({
       actorRole: req.profile?.role,
       dateDebut: date_debut,
       overrideConflit: Boolean(override_conflit),
-      motifRetroactif: motif_retroactif,
     });
 
     // Calcul automatique du montant total selon le tarif horaire de l'espace (snapshot HT/TTC immuable LOT 2)
@@ -896,7 +898,10 @@ async function createBooking(req, res) {
       },
     });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 }
 
@@ -1162,6 +1167,17 @@ async function checkAvailability(req, res) {
   }
 
   try {
+    assertNotInPast(date_debut);
+  } catch (pastErr) {
+    return res.status(pastErr.statusCode || 400).json({
+      isAvailable: false,
+      code: pastErr.code || 'PAST_DATE_NOT_ALLOWED',
+      error: pastErr.message,
+      message: pastErr.message,
+    });
+  }
+
+  try {
     const availability = await getBookingAvailability(espace_id, date_debut, date_fin, exclude_reservation_id, {
       exclusive: req.body.exclusive === true || req.body.exclusive === 'true',
       floorPlanItemId: floor_plan_item_id || null,
@@ -1369,6 +1385,13 @@ async function updateBooking(req, res) {
     );
     const existingCheckedIn = (sesRows || []).length > 0;
 
+    if (date_debut) {
+      assertNotInPast(date_debut, {
+        existingDateDebut: existing.date_debut,
+        allowUnchangedExisting: true,
+      });
+    }
+
     if (isStaff && (date_debut || date_fin || override_conflit || existingPaid || existingCheckedIn)) {
       assertManagerGuards({
         actorRole: req.profile.role,
@@ -1377,7 +1400,6 @@ async function updateBooking(req, res) {
         existingPaid,
         existingCheckedIn,
         overrideConflit: Boolean(override_conflit),
-        motifRetroactif: motif_retroactif,
       });
     }
 
@@ -1638,7 +1660,10 @@ async function updateBooking(req, res) {
 
     res.json({ reservation: data });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 }
 
@@ -1662,11 +1687,13 @@ async function checkSlots(req, res) {
     if (!espace) return res.status(404).json({ error: 'Espace introuvable.' });
 
     const tenantId = espace.tenant_id || req.tenantId;
-    const [tamponMinutes, units, tRowRes, policy] = await Promise.all([
+    const [tamponMinutes, units, tRowRes, policy, sqlSvcRes, sqlResRes] = await Promise.all([
       getTenantTamponMinutes(supabaseAdmin, tenantId),
       tenantId ? loadSpaceUnitsForTenant(supabaseAdmin, tenantId, espace_id) : Promise.resolve([]),
       tenantId ? supabaseAdmin.from('tenants').select('settings, horaires_ouverture').eq('id', tenantId).maybeSingle() : Promise.resolve({ data: null }),
       getCancellationPolicy(tenantId),
+      tenantId ? supabaseAdmin.from('services_additionnels').select('*').eq('tenant_id', tenantId).then((r) => r).catch(() => ({ error: true })) : Promise.resolve({ data: null }),
+      tenantId ? supabaseAdmin.from('ressources').select('*').eq('tenant_id', tenantId).then((r) => r).catch(() => ({ error: true })) : Promise.resolve({ data: null }),
     ]);
     const tSettings = tRowRes?.data?.settings || {};
     const effectiveHoraires = espace.horaires || tRowRes?.data?.horaires_ouverture || tSettings.horaires_ouverture || '08:00 - 20:00';
@@ -1693,11 +1720,15 @@ async function checkSlots(req, res) {
       bufferMinutes: tamponMinutes,
       maxResults: 48,
       stepMinutes: 15,
-      skipPast: false,
+      skipPast: true,
     });
 
-    const rawServices = Array.isArray(tSettings.services) ? tSettings.services : [];
-    const rawRessources = Array.isArray(tSettings.ressources) ? tSettings.ressources : [];
+    const rawServices = !sqlSvcRes?.error && Array.isArray(sqlSvcRes?.data)
+      ? sqlSvcRes.data
+      : (Array.isArray(tSettings.services_additionnels) ? tSettings.services_additionnels : (Array.isArray(tSettings.services) ? tSettings.services : []));
+    const rawRessources = !sqlResRes?.error && Array.isArray(sqlResRes?.data)
+      ? sqlResRes.data
+      : (Array.isArray(tSettings.ressources) ? tSettings.ressources : []);
     const tvaPct = Number(espace.tva_pct ?? tSettings.tva_defaut_pct ?? DEFAULT_TVA_PCT);
 
     res.json({
@@ -1759,6 +1790,11 @@ async function moveBooking(req, res) {
     const nextEspaceId = espace_id || existing.espace_id;
     const nextUniteId = unite_id !== undefined ? (unite_id || null) : existing.unite_id;
 
+    assertNotInPast(nextDebut, {
+      existingDateDebut: existing.date_debut,
+      allowUnchangedExisting: !date_debut,
+    });
+
     assertManagerGuards({
       actorRole: req.profile?.role,
       dateDebut: nextDebut,
@@ -1766,7 +1802,6 @@ async function moveBooking(req, res) {
       existingPaid,
       existingCheckedIn,
       overrideConflit: Boolean(override_conflit),
-      motifRetroactif: motif_retroactif,
     });
 
     const { data: espace } = await supabaseAdmin.from('espaces').select('*').eq('id', nextEspaceId).single();
@@ -1833,7 +1868,10 @@ async function moveBooking(req, res) {
 
     res.json({ reservation: updated, message: 'Réservation déplacée avec succès.' });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 }
 
@@ -2010,6 +2048,7 @@ async function createHold(req, res) {
     if (new Date(date_debut) >= new Date(date_fin)) {
       return res.status(400).json({ error: 'date_fin doit être postérieure à date_debut.' });
     }
+    assertNotInPast(date_debut);
 
     const { data: espace, error: espErr } = await supabaseAdmin
       .from('espaces')
@@ -2054,7 +2093,10 @@ async function createHold(req, res) {
 
     res.status(201).json(hold);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 }
 

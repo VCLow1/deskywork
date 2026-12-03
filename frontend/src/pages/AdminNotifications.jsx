@@ -287,7 +287,7 @@ export default function AdminNotifications({ session }) {
     } else if (type.includes('formation') || type.includes('inscription')) {
       navigate(isTrainer ? '/trainer/formations' : isAdmin ? '/admin/formations' : '/dashboard/formations');
     } else if (type.includes('abonnement')) {
-      navigate('/dashboard/subscription');
+      navigate(isAdmin ? '/admin/abonnements?tab=demandes' : '/dashboard/abonnement');
     } else if (type.includes('membre') || type.includes('member') || type.includes('formateur')) {
       navigate(isAdmin ? '/admin/members' : '/dashboard');
     } else {

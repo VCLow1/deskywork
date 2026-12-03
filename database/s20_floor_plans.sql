@@ -242,3 +242,4 @@ BEGIN
       (v_plan_id, v_tenant_id, v_meeting_room, 'Salle Prestige', 'meeting_room', 810, 400, 320, 290, 0, 'active');
   END IF;
 END $$;
+

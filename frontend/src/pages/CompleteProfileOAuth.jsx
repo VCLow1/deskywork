@@ -30,9 +30,6 @@ export default function CompleteProfileOAuth() {
     specialite: '',
     biographie: '',
     photo_url: '',
-    justificatif_url: '',
-    justificatif_file: null,
-    justificatif_error: '',
     nom_etablissement: '',
     ville: 'Tunis',
     adresse: '',
@@ -80,10 +77,6 @@ export default function CompleteProfileOAuth() {
       setErrorMsg('Veuillez choisir votre profil pour continuer.');
       return;
     }
-    if (values.justificatif_error) {
-      setErrorMsg(values.justificatif_error);
-      return;
-    }
 
     setLoading(true);
     setErrorMsg('');
@@ -97,8 +90,6 @@ export default function CompleteProfileOAuth() {
           specialite: values.specialite.trim(),
           biographie: values.biographie.trim(),
           photo_url: values.photo_url.trim() || null,
-          justificatif_url: values.justificatif_url.trim() || null,
-          justificatif_file: values.justificatif_file || null,
         } : {}),
         ...(selectedRole === 'COWORKING_ADMIN' || selectedRole === 'TRAINING_CENTER_ADMIN' ? {
           nom_etablissement: values.nom_etablissement.trim(),

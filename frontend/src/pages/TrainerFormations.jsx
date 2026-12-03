@@ -4,6 +4,7 @@ import { supabase } from '../supabaseClient';
 import { formationApi, bookingApi } from '../services/api';
 import PortalLayout from '../components/layout/PortalLayout';
 import Pagination from '../components/Pagination';
+import { getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, tunisLocalToISO } from '../utils/format';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -596,11 +597,20 @@ export default function TrainerFormations({ session }) {
       setError('Veuillez sélectionner un établissement partenaire (coworking).');
       return;
     }
-    setError(''); setFormSaving(true);
+    setError('');
+    const sortedDates = [...datesFixes].sort();
+    if (isTunisDateTimeInPast(sortedDates[0], heureDebut)) {
+      setError('Impossible de planifier une formation sur une date ou un horaire passé.');
+      return;
+    }
+    if (heureDebut >= heureFin) {
+      setError("L'heure de fin doit être postérieure à l'heure de début.");
+      return;
+    }
+    setFormSaving(true);
     try {
-      const sortedDates = [...datesFixes].sort();
-      const debutISO = new Date(`${sortedDates[0]}T${heureDebut}:00`).toISOString();
-      const finISO = new Date(`${sortedDates[sortedDates.length - 1]}T${heureFin}:00`).toISOString();
+      const debutISO = tunisLocalToISO(`${sortedDates[0]}T${heureDebut}`);
+      const finISO = tunisLocalToISO(`${sortedDates[sortedDates.length - 1]}T${heureFin}`);
       const totalH = calculateTotalHours();
       
       const datesSummary = sortedDates.map((d, i) =>
@@ -1169,6 +1179,7 @@ export default function TrainerFormations({ session }) {
                   type="time"
                   className={inputCls}
                   required
+                  min={datesFixes.includes(getTodayTunisYmd()) ? getNowTunisHHMM() : undefined}
                   value={heureDebut}
                   onChange={e => setHeureDebut(e.target.value)}
                 />
@@ -1178,6 +1189,7 @@ export default function TrainerFormations({ session }) {
                   type="time"
                   className={inputCls}
                   required
+                  min={heureDebut || undefined}
                   value={heureFin}
                   onChange={e => setHeureFin(e.target.value)}
                 />
@@ -1200,7 +1212,7 @@ export default function TrainerFormations({ session }) {
                 <input
                   type="date"
                   className={inputCls}
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={getTodayTunisYmd()}
                   value={newDateInput}
                   onChange={e => setNewDateInput(e.target.value)}
                 />

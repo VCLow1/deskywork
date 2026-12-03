@@ -42,30 +42,6 @@ export default function RoleRegistrationFields({
     } catch (_) {}
   };
 
-  const handleFilePick = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 2.5 * 1024 * 1024) {
-      setField('justificatif_error', 'Le fichier ne doit pas dépasser 2,5 Mo.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64 = String(reader.result || '').split(',')[1] || '';
-      onChange({
-        ...values,
-        justificatif_error: '',
-        justificatif_file: {
-          filename: file.name,
-          contentType: file.type || 'application/octet-stream',
-          size: file.size,
-          base64,
-        },
-      });
-    };
-    reader.readAsDataURL(file);
-  };
-
   return (
     <div className="space-y-4">
       {/* ── Champs spécifiques Établissement (Coworking Space / Centre de formation) ── */}
@@ -373,58 +349,18 @@ export default function RoleRegistrationFields({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-on-surface" htmlFor="reg-photo">
-                Photo de profil (URL, optionnel)
-              </label>
-              <input
-                id="reg-photo"
-                type="url"
-                value={values.photo_url || ''}
-                onChange={(e) => setField('photo_url', e.target.value)}
-                placeholder="https://..."
-                className="form-input bg-white"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-on-surface" htmlFor="reg-justif-url">
-                Lien justificatif / portfolio (optionnel)
-              </label>
-              <input
-                id="reg-justif-url"
-                type="url"
-                value={values.justificatif_url || ''}
-                onChange={(e) => setField('justificatif_url', e.target.value)}
-                placeholder="https://linkedin.com/in/..."
-                className="form-input bg-white"
-              />
-            </div>
-          </div>
-
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-on-surface block" htmlFor="reg-justif-file">
-              Ou joindre un justificatif / CV (PDF, image — optionnel)
+            <label className="text-xs font-semibold text-on-surface" htmlFor="reg-photo">
+              Photo de profil (URL, optionnel)
             </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                id="reg-justif-file"
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp"
-                onChange={handleFilePick}
-                className="text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#100f0d] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-[#2a2722] cursor-pointer"
-              />
-              {values.justificatif_file?.filename && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                  <span className="material-symbols-outlined text-[13px]">attach_file</span>
-                  {values.justificatif_file.filename}
-                </span>
-              )}
-            </div>
-            {values.justificatif_error && (
-              <p className="text-xs text-red-600">{values.justificatif_error}</p>
-            )}
+            <input
+              id="reg-photo"
+              type="url"
+              value={values.photo_url || ''}
+              onChange={(e) => setField('photo_url', e.target.value)}
+              placeholder="https://..."
+              className="form-input bg-white"
+            />
           </div>
         </div>
       )}

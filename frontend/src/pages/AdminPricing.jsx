@@ -7,7 +7,16 @@ import Pagination from '../components/Pagination';
 import { formatDT, formatDateTimeDMY } from '../utils/format';
 import { SPACE_TYPE_LABELS } from '../constants/spaceTypes';
 import Money from '../components/common/Money';
-import { DEFAULT_TVA_PCT, roundMillime, computeTTC, computeHTFromTTC, checkRateCoherence } from '../utils/pricingMath';
+import {
+  DEFAULT_TVA_PCT,
+  roundMillime,
+  computeTTC,
+  computeHTFromTTC,
+  checkRateCoherence,
+  normalizeTaxMode,
+  resolveSpaceTaxModes,
+  computePairFromInput,
+} from '../utils/pricingMath';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -28,7 +37,7 @@ const PLAN_LABELS = {
 
 const ESPACE_TYPE_LABELS = SPACE_TYPE_LABELS;
 
-export default function AdminPricing({ session, embedded = false, initialTab = null }) {
+export default function AdminPricing({ session, embedded = false, initialTab = null, onTarifsSaved = null }) {
   const [profile, setProfile] = useState(null);
   const [tarifs, setTarifs] = useState([]);
   const [promoCodes, setPromoCodes] = useState([]);
@@ -94,7 +103,7 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
       const [tarifsData, promoData, espData, histData] = await Promise.all([
         pricingApi.getAllPlans(archParam),
         pricingApi.getPromoCodes(archParam),
-        tenantAdminApi.getEspaces().catch(() => ({ espaces: [] })),
+        tenantAdminApi.getEspaces(archParam).catch(() => ({ espaces: [] })),
         tenantAdminApi.getTarifHistory().catch(() => ({ historique: [] })),
       ]);
       setTarifs(tarifsData.tarifs || []);
@@ -108,6 +117,10 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
         const hHT = esp.tarif_horaire_ht != null ? Number(esp.tarif_horaire_ht) : computeHTFromTTC(esp.tarif_horaire || 0, tva);
         const jHT = esp.tarif_journalier_ht != null ? Number(esp.tarif_journalier_ht) : computeHTFromTTC(esp.tarif_journalier || 0, tva);
         const mHT = esp.tarif_mensuel_ht != null ? Number(esp.tarif_mensuel_ht) : computeHTFromTTC(esp.tarif_mensuel || 0, tva);
+        const hTTC = esp.tarif_horaire != null ? Number(esp.tarif_horaire) : computeTTC(hHT, tva);
+        const jTTC = esp.tarif_journalier != null ? Number(esp.tarif_journalier) : computeTTC(jHT, tva);
+        const mTTC = esp.tarif_mensuel != null ? Number(esp.tarif_mensuel) : computeTTC(mHT, tva);
+        const taxModes = resolveSpaceTaxModes(esp);
         const actifs = esp.tarifs_actifs && typeof esp.tarifs_actifs === 'object'
           ? { horaire: Boolean(esp.tarifs_actifs.horaire), journalier: Boolean(esp.tarifs_actifs.journalier), mensuel: Boolean(esp.tarifs_actifs.mensuel) }
           : { horaire: true, journalier: jHT > 0, mensuel: mHT > 0 };
@@ -115,9 +128,12 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
         drafts[esp.id] = {
           tva_pct: tva,
           tarifs_actifs: actifs,
-          tarif_horaire_ht: String(roundMillime(hHT)),
-          tarif_journalier_ht: String(roundMillime(jHT)),
-          tarif_mensuel_ht: String(roundMillime(mHT)),
+          tax_modes: taxModes,
+          inputs: {
+            horaire: String(roundMillime(taxModes.horaire === 'HT' ? hHT : hTTC)),
+            journalier: String(roundMillime(taxModes.journalier === 'HT' ? jHT : jTTC)),
+            mensuel: String(roundMillime(taxModes.mensuel === 'HT' ? mHT : mTTC)),
+          },
           note: '',
         };
       });
@@ -136,7 +152,7 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
       const occ = await bookingApi.getOccupation({
         from: from.toISOString(),
         to: to.toISOString(),
-      });
+      }).catch(() => ({ report: [] }));
       setOccupation(occ.report || []);
     } catch (e) {
       setError(e.message);
@@ -202,7 +218,7 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F4F6F9]">
+      <div className={embedded ? 'py-16 flex items-center justify-center' : 'min-h-screen flex items-center justify-center bg-[#F4F6F9]'}>
         <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-secondary" />
       </div>
     );
@@ -222,16 +238,37 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
     setSavingSpaceId(esp.id);
     setError('');
     try {
+      const tva = Number(d.tva_pct ?? DEFAULT_TVA_PCT);
+      const modes = d.tax_modes || { horaire: 'TTC', journalier: 'TTC', mensuel: 'TTC' };
+      const hPair = d.tarifs_actifs.horaire
+        ? computePairFromInput(d.inputs?.horaire ?? 0, modes.horaire, tva)
+        : { mode: normalizeTaxMode(modes.horaire), ht: 0, ttc: 0 };
+      const jPair = d.tarifs_actifs.journalier
+        ? computePairFromInput(d.inputs?.journalier ?? 0, modes.journalier, tva)
+        : { mode: normalizeTaxMode(modes.journalier), ht: 0, ttc: 0 };
+      const mPair = d.tarifs_actifs.mensuel
+        ? computePairFromInput(d.inputs?.mensuel ?? 0, modes.mensuel, tva)
+        : { mode: normalizeTaxMode(modes.mensuel), ht: 0, ttc: 0 };
+
       await tenantAdminApi.updateEspaceTarifs(esp.id, {
-        tva_pct: Number(d.tva_pct ?? DEFAULT_TVA_PCT),
+        tva_pct: tva,
         tarifs_actifs: d.tarifs_actifs,
-        tarif_horaire_ht: Number(d.tarif_horaire_ht || 0),
-        tarif_journalier_ht: Number(d.tarif_journalier_ht || 0),
-        tarif_mensuel_ht: Number(d.tarif_mensuel_ht || 0),
+        tarif_horaire_tax_mode: hPair.mode,
+        tarif_journalier_tax_mode: jPair.mode,
+        tarif_mensuel_tax_mode: mPair.mode,
+        tarif_horaire_ht: hPair.ht,
+        tarif_horaire: hPair.ttc,
+        tarif_journalier_ht: jPair.ht,
+        tarif_journalier: jPair.ttc,
+        tarif_mensuel_ht: mPair.ht,
+        tarif_mensuel: mPair.ttc,
         note: d.note || '',
       });
-      setRateSuccess(`Tarifs HT/TTC enregistrés pour "${esp.nom}".`);
+      setRateSuccess(`Tarifs enregistrés pour "${esp.nom}" (Horaire ${hPair.mode}, Journalier ${jPair.mode}, Mensuel ${mPair.mode}).`);
       await loadData();
+      if (typeof onTarifsSaved === 'function') {
+        await onTarifsSaved();
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -255,10 +292,12 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
             <p className="text-xs text-on-surface-variant">Saisie HT avec calcul TTC automatique au millime près (TVA 19% par défaut).</p>
           </div>
         )}
-        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/25 bg-white text-xs font-semibold cursor-pointer">
-          <input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} className="accent-[#f95d00]" />
-          Afficher les archivés
-        </label>
+        {(!embedded || ['tarifs', 'promo'].includes(tab)) && (
+          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/25 bg-white text-xs font-semibold cursor-pointer">
+            <input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} className="accent-[#f95d00]" />
+            Afficher les archivés
+          </label>
+        )}
       </div>
 
       {error && (
@@ -308,16 +347,21 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
             const d = spaceDrafts[esp.id] || {
               tva_pct: DEFAULT_TVA_PCT,
               tarifs_actifs: { horaire: true, journalier: false, mensuel: false },
-              tarif_horaire_ht: '0',
-              tarif_journalier_ht: '0',
-              tarif_mensuel_ht: '0',
+              tax_modes: { horaire: 'TTC', journalier: 'TTC', mensuel: 'TTC' },
+              inputs: { horaire: '0', journalier: '0', mensuel: '0' },
               note: '',
             };
             const tva = Number(d.tva_pct ?? DEFAULT_TVA_PCT);
+            const modes = d.tax_modes || { horaire: 'TTC', journalier: 'TTC', mensuel: 'TTC' };
+            const inputs = d.inputs || { horaire: '0', journalier: '0', mensuel: '0' };
+            const hPair = computePairFromInput(inputs.horaire, modes.horaire, tva);
+            const jPair = computePairFromInput(inputs.journalier, modes.journalier, tva);
+            const mPair = computePairFromInput(inputs.mensuel, modes.mensuel, tva);
+
             const alerts = checkRateCoherence({
-              horaire: Number(d.tarif_horaire_ht || 0),
-              journalier: Number(d.tarif_journalier_ht || 0),
-              mensuel: Number(d.tarif_mensuel_ht || 0),
+              horaire: hPair.ht,
+              journalier: jPair.ht,
+              mensuel: mPair.ht,
               actifs: d.tarifs_actifs,
             });
             const updateDraft = (patch) => setSpaceDrafts((prev) => ({ ...prev, [esp.id]: { ...d, ...patch } }));
@@ -328,6 +372,17 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                 return;
               }
               updateDraft({ tarifs_actifs: nextActifs });
+            };
+            const switchPeriodTaxMode = (key, targetMode) => {
+              const curMode = normalizeTaxMode(modes[key]);
+              const nextMode = normalizeTaxMode(targetMode);
+              if (curMode === nextMode) return;
+              const curPair = computePairFromInput(inputs[key] ?? 0, curMode, tva);
+              const converted = nextMode === 'HT' ? curPair.ht : curPair.ttc;
+              updateDraft({
+                tax_modes: { ...modes, [key]: nextMode },
+                inputs: { ...inputs, [key]: String(roundMillime(converted)) },
+              });
             };
 
             return (
@@ -353,24 +408,47 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {[
-                    { key: 'horaire', label: 'Horaire', field: 'tarif_horaire_ht', unit: '/h' },
-                    { key: 'journalier', label: 'Journalier', field: 'tarif_journalier_ht', unit: '/jour' },
-                    { key: 'mensuel', label: 'Mensuel', field: 'tarif_mensuel_ht', unit: '/mois' },
+                    { key: 'horaire', label: 'Tarif horaire', unit: '/h', pair: hPair },
+                    { key: 'journalier', label: 'Tarif journalier', unit: '/jour', pair: jPair },
+                    { key: 'mensuel', label: 'Tarif mensuel', unit: '/mois', pair: mPair },
                   ].map((item) => {
                     const active = d.tarifs_actifs[item.key];
-                    const htVal = Number(d[item.field] || 0);
-                    const ttcVal = computeTTC(htVal, tva);
+                    const itemMode = normalizeTaxMode(modes[item.key]);
+                    const secondaryAmount = itemMode === 'HT' ? item.pair.ttc : item.pair.ht;
+                    const secondaryType = itemMode === 'HT' ? 'TTC' : 'HT';
                     return (
                       <div key={item.key} className={`p-3.5 rounded-2xl border ${active ? 'border-[#f95d00]/30 bg-orange-50/25' : 'border-outline-variant/20 bg-slate-50/60 opacity-65'}`}>
-                        <label className="flex items-center justify-between cursor-pointer mb-2">
-                          <span className="text-xs font-bold uppercase text-primary">{item.label}</span>
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={() => toggleRate(item.key)}
-                            className="w-4 h-4 accent-[#f95d00]"
-                          />
-                        </label>
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={active}
+                              onChange={() => toggleRate(item.key)}
+                              className="w-4 h-4 accent-[#f95d00]"
+                            />
+                            <span className="text-xs font-bold uppercase text-primary">{item.label}</span>
+                          </label>
+
+                          {/* Sélecteur HT / TTC indépendant par tarif */}
+                          {active && (
+                            <div className="inline-flex rounded-lg border border-outline-variant/30 bg-white p-0.5 text-[11px] font-bold">
+                              {['HT', 'TTC'].map((m) => {
+                                const selected = itemMode === m;
+                                return (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => switchPeriodTaxMode(item.key, m)}
+                                    className="px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                                    style={selected ? { backgroundColor: '#f95d00', color: '#ffffff' } : { color: '#64748b' }}
+                                  >
+                                    {m}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                         {active ? (
                           <>
                             <div className="flex items-center gap-2">
@@ -378,14 +456,14 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                                 type="number"
                                 min="0"
                                 step="0.001"
-                                value={d[item.field]}
-                                onChange={(e) => updateDraft({ [item.field]: e.target.value })}
+                                value={inputs[item.key] ?? ''}
+                                onChange={(e) => updateDraft({ inputs: { ...inputs, [item.key]: e.target.value } })}
                                 className="w-full px-3 py-1.5 rounded-xl border border-outline-variant/30 text-sm font-mono font-bold bg-white"
                               />
-                              <span className="text-xs font-semibold text-on-surface-variant whitespace-nowrap">HT{item.unit}</span>
+                              <span className="text-xs font-bold text-[#f95d00] whitespace-nowrap">{itemMode}{item.unit}</span>
                             </div>
-                            <p className="text-xs text-[#f95d00] font-bold mt-1.5">
-                              Soit <Money amount={ttcVal} showTaxType="TTC" /> {item.unit}
+                            <p className="text-xs text-on-surface-variant font-semibold mt-1.5">
+                              Équivalent : <Money amount={secondaryAmount} showTaxType={secondaryType} /> {item.unit}
                             </p>
                           </>
                         ) : (
@@ -510,6 +588,9 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                           await Promise.all(matching.map((esp) => tenantAdminApi.updateEspace(esp.id, { tarif_horaire: rate })));
                           setRateSuccess(`Tarif horaire (${formatDT(rate)}/h) appliqué à ${matching.length} espace(s) "${label}".`);
                           await loadData();
+                          if (typeof onTarifsSaved === 'function') {
+                            await onTarifsSaved();
+                          }
                         } catch (err) {
                           setError(err.message);
                         } finally {
@@ -610,7 +691,13 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                   </tr>
                 </thead>
               <tbody>
-                {pagedTarifs.map((t) => (
+                {pagedTarifs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-sm text-on-surface-variant">
+                      Aucune formule d&apos;abonnement configurée.
+                    </td>
+                  </tr>
+                ) : pagedTarifs.map((t) => (
                   <tr key={t.id} className="border-t border-outline-variant/10">
                     <td className="p-sm">{SUBSCRIPTION_LABELS[t.type_abonnement] || t.type_abonnement}</td>
                     <td className="p-sm">{PLAN_LABELS[t.plan_tarifaire] || t.plan_tarifaire}</td>
@@ -727,7 +814,13 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                   </tr>
                 </thead>
                 <tbody>
-                  {pagedPromoCodes.map((p) => (
+                  {pagedPromoCodes.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-sm text-on-surface-variant">
+                        Aucun code promo enregistré.
+                      </td>
+                    </tr>
+                  ) : pagedPromoCodes.map((p) => (
                     <tr key={p.id} className="border-t border-outline-variant/10">
                       <td className="p-3 font-mono font-semibold">{p.code}</td>
                       <td className="p-3">
@@ -788,10 +881,16 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                 </tr>
               </thead>
               <tbody>
-                {pagedOccupation.map((row) => (
+                {pagedOccupation.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-6 text-center text-sm text-on-surface-variant">
+                      Aucune donnée d&apos;occupation sur cette période.
+                    </td>
+                  </tr>
+                ) : pagedOccupation.map((row) => (
                   <tr key={row.espace_id} className="border-t border-outline-variant/10">
                     <td className="p-3 font-semibold">{row.nom}</td>
-                    <td className="p-3">{ESPACE_TYPE_LABELS[row.type] || row.type.replace('_', ' ')}</td>
+                    <td className="p-3">{ESPACE_TYPE_LABELS[row.type] || String(row.type || '').replace(/_/g, ' ') || '—'}</td>
                     <td className="p-3">{row.capacite}</td>
                     <td className="p-3">{row.reservations_count}</td>
                     <td className="p-3">

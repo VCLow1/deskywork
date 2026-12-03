@@ -23,6 +23,84 @@ export function computeHTFromTTC(ttc, tvaPct = DEFAULT_TVA_PCT) {
   return roundMillime(m / (1 + safeTva / 100));
 }
 
+export function normalizeTaxMode(mode) {
+  return String(mode || '').toUpperCase() === 'HT' ? 'HT' : 'TTC';
+}
+
+export function resolveSpaceTaxModes(space, tenantSettings = null) {
+  const fallback = tenantSettings?.espaces_tax_modes?.[space?.id] || space?.tax_modes || {};
+  return {
+    horaire: normalizeTaxMode(space?.tarif_horaire_tax_mode ?? fallback?.horaire ?? 'TTC'),
+    journalier: normalizeTaxMode(space?.tarif_journalier_tax_mode ?? fallback?.journalier ?? 'TTC'),
+    mensuel: normalizeTaxMode(space?.tarif_mensuel_tax_mode ?? fallback?.mensuel ?? 'TTC'),
+  };
+}
+
+export function computePairFromInput(value, taxMode, tvaPct = DEFAULT_TVA_PCT) {
+  const safeVal = Math.max(0, roundMillime(value));
+  const mode = normalizeTaxMode(taxMode);
+  if (mode === 'HT') {
+    return { mode, ht: safeVal, ttc: computeTTC(safeVal, tvaPct) };
+  }
+  return { mode, ht: computeHTFromTTC(safeVal, tvaPct), ttc: safeVal };
+}
+
+export function getDisplayedSpaceRate(space, period = 'horaire') {
+  if (!space) {
+    return {
+      period,
+      mode: 'TTC',
+      ht: 0,
+      ttc: 0,
+      amount: 0,
+      secondaryAmount: 0,
+      secondaryMode: 'HT',
+      tvaPct: DEFAULT_TVA_PCT,
+      unitSuffix: period === 'journalier' ? '/ jour' : period === 'mensuel' ? '/ mois' : '/ h',
+      isActive: false,
+    };
+  }
+  const tvaPct = Number.isFinite(Number(space.tva_pct)) ? Number(space.tva_pct) : DEFAULT_TVA_PCT;
+  const taxModes = resolveSpaceTaxModes(space);
+  const mode = taxModes[period] || 'TTC';
+  const rawTtcField = period === 'horaire'
+    ? (space.tarif_horaire ?? space.tarif_heure)
+    : period === 'journalier'
+      ? (space.tarif_journalier ?? space.tarif_journee)
+      : (space.tarif_mensuel ?? space.tarif_mois);
+  const rawHtField = period === 'horaire'
+    ? space.tarif_horaire_ht
+    : period === 'journalier'
+      ? space.tarif_journalier_ht
+      : space.tarif_mensuel_ht;
+
+  let ttc = rawTtcField != null ? roundMillime(rawTtcField) : null;
+  let ht = rawHtField != null ? roundMillime(rawHtField) : null;
+  if (ht == null && ttc != null) ht = computeHTFromTTC(ttc, tvaPct);
+  if (ttc == null && ht != null) ttc = computeTTC(ht, tvaPct);
+  ht = ht ?? 0;
+  ttc = ttc ?? 0;
+
+  const amount = mode === 'HT' ? ht : ttc;
+  const secondaryAmount = mode === 'HT' ? ttc : ht;
+  const secondaryMode = mode === 'HT' ? 'TTC' : 'HT';
+  const actifs = space.tarifs_actifs && typeof space.tarifs_actifs === 'object' ? space.tarifs_actifs : null;
+  const flagActive = actifs ? actifs[period] !== false : true;
+
+  return {
+    period,
+    mode,
+    ht,
+    ttc,
+    amount,
+    secondaryAmount,
+    secondaryMode,
+    tvaPct,
+    unitSuffix: period === 'journalier' ? '/ jour' : period === 'mensuel' ? '/ mois' : '/ h',
+    isActive: flagActive && amount > 0,
+  };
+}
+
 /**
  * Alertes non bloquantes de cohérence entre tarif horaire, journalier et mensuel.
  */

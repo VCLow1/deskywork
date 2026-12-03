@@ -6,6 +6,7 @@ import { useSessionUser } from '../hooks/useSessionUser';
 import PortalLayout from '../components/layout/PortalLayout';
 import PeriodFilter from '../components/dashboard/PeriodFilter';
 import { DEFAULT_PERIOD, periodWindow, inWindow, windowLabel, trendBadge } from '../utils/dashboardPeriod';
+import { getMinDateTimeLocalTunis, isTunisDateTimeInPast, tunisLocalToISO } from '../utils/format';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 const STATUT_STYLES = {
@@ -183,14 +184,24 @@ export default function TrainerDashboard({ session }) {
     if (formationSpaceCheck.status === 'conflict') return;
     setError('');
     setSuccess('');
+    if (isTunisDateTimeInPast(formationForm.date_debut)) {
+      setError('Impossible de planifier une formation sur une date ou un horaire passé.');
+      return;
+    }
+    const startIso = tunisLocalToISO(formationForm.date_debut);
+    const endIso = tunisLocalToISO(formationForm.date_fin);
+    if (!startIso || !endIso || new Date(endIso) <= new Date(startIso)) {
+      setError('La date de fin doit être postérieure à la date de début.');
+      return;
+    }
     try {
       const created = await formationApi.create({
         ...formationForm,
         formateur_id: profile.id,
         statut: 'planifiee',
         espace_id: formationForm.espace_id || null,
-        date_debut: new Date(formationForm.date_debut).toISOString(),
-        date_fin: new Date(formationForm.date_fin).toISOString(),
+        date_debut: startIso,
+        date_fin: endIso,
       });
       setSuccess(created.message || 'Formation créée avec succès !');
       setFormationForm({
@@ -206,11 +217,21 @@ export default function TrainerDashboard({ session }) {
     e.preventDefault();
     setError('');
     setSuccess('');
+    if (isTunisDateTimeInPast(bookingForm.date_debut)) {
+      setError('Impossible de réserver une salle sur une date ou un horaire passé.');
+      return;
+    }
+    const startIso = tunisLocalToISO(bookingForm.date_debut);
+    const endIso = tunisLocalToISO(bookingForm.date_fin);
+    if (!startIso || !endIso || new Date(endIso) <= new Date(startIso)) {
+      setError('La date de fin doit être postérieure à la date de début.');
+      return;
+    }
     try {
       await bookingApi.create({
         espace_id: bookingForm.espace_id,
-        date_debut: new Date(bookingForm.date_debut).toISOString(),
-        date_fin: new Date(bookingForm.date_fin).toISOString(),
+        date_debut: startIso,
+        date_fin: endIso,
         mode: 'sur_place',
       });
       setSuccess("Demande envoyée. En attente de confirmation par l'établissement — règlement à effectuer sur place (espèces, chèque ou virement).");
@@ -736,6 +757,7 @@ export default function TrainerDashboard({ session }) {
                     <input
                       type="datetime-local"
                       required
+                      min={getMinDateTimeLocalTunis()}
                       value={formationForm.date_debut}
                       onChange={(e) => setFormationForm({ ...formationForm, date_debut: e.target.value })}
                       className="w-full px-4 py-2.5 rounded-xl border border-outline-variant/40 text-sm"
@@ -746,6 +768,7 @@ export default function TrainerDashboard({ session }) {
                     <input
                       type="datetime-local"
                       required
+                      min={formationForm.date_debut || getMinDateTimeLocalTunis()}
                       value={formationForm.date_fin}
                       onChange={(e) => setFormationForm({ ...formationForm, date_fin: e.target.value })}
                       className="w-full px-4 py-2.5 rounded-xl border border-outline-variant/40 text-sm"
@@ -939,6 +962,7 @@ export default function TrainerDashboard({ session }) {
                           <input
                             type="datetime-local"
                             required
+                            min={getMinDateTimeLocalTunis()}
                             value={bookingForm.date_debut}
                             onChange={(e) => setBookingForm({ ...bookingForm, date_debut: e.target.value })}
                             className="w-full px-4 py-3 rounded-xl border border-outline-variant/40 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-all"
@@ -949,6 +973,7 @@ export default function TrainerDashboard({ session }) {
                           <input
                             type="datetime-local"
                             required
+                            min={bookingForm.date_debut || getMinDateTimeLocalTunis()}
                             value={bookingForm.date_fin}
                             onChange={(e) => setBookingForm({ ...bookingForm, date_fin: e.target.value })}
                             className="w-full px-4 py-3 rounded-xl border border-outline-variant/40 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-all"

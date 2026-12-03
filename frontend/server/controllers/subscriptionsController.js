@@ -6,6 +6,37 @@ const { applyTenantFilter } = require('../middleware/guards');
 const { DEFAULT_TVA_PCT, roundMillime, computeTTC, computeHTFromTTC } = require('../models/pricingMath');
 const { allocateDocumentNumber } = require('../models/numbering');
 const { logActivity } = require('../models/activityLogger');
+const { loadSpaceUnitsForTenant } = require('../models/bookingAvailability');
+
+function getTodayTunisYmdServer() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Tunis',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+async function loadUnitsMapForTenants(tenantIds = []) {
+  const uniqueIds = Array.from(new Set(tenantIds.filter(Boolean)));
+  const unitesMap = new Map();
+  for (const tid of uniqueIds) {
+    try {
+      const unites = await loadSpaceUnitsForTenant(supabaseAdmin, tid);
+      for (const u of unites || []) {
+        if (u?.id) unitesMap.set(u.id, u);
+      }
+    } catch (_) {}
+  }
+  return unitesMap;
+}
+
+function hasTenantAccess(req, sub) {
+  if (!sub) return false;
+  if (req.profile?.role === 'super_admin') return true;
+  if (req.tenantId && sub.tenant_id && sub.tenant_id !== req.tenantId) return false;
+  return true;
+}
 
 async function loadSubscriptionMetaForTenants(tenantIds = []) {
   const uniqueIds = Array.from(new Set(tenantIds.filter(Boolean)));
@@ -76,9 +107,12 @@ async function getMySubscriptions(req, res) {
     }
 
     const tenantIds = (data || []).map((s) => s.tenant_id || req.tenantId).filter(Boolean);
-    const { subMetaMap, archSet } = await loadSubscriptionMetaForTenants(tenantIds);
+    const [{ subMetaMap, archSet }, unitesMap] = await Promise.all([
+      loadSubscriptionMetaForTenants(tenantIds),
+      loadUnitsMapForTenants(tenantIds),
+    ]);
     const enriched = (data || [])
-      .map((row) => enrichSubscriptionRow(row, subMetaMap, new Map(), archSet))
+      .map((row) => enrichSubscriptionRow(row, subMetaMap, unitesMap, archSet))
       .filter((row) => !row.archived_at);
 
     res.json({ subscriptions: enriched });
@@ -89,7 +123,7 @@ async function getMySubscriptions(req, res) {
 
 async function getMyActiveSubscription(req, res) {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayTunisYmdServer();
 
     const { data, error } = await supabaseAdmin
       .from('abonnements')
@@ -106,9 +140,13 @@ async function getMyActiveSubscription(req, res) {
     }
 
     const rows = data || [];
-    const { subMetaMap, archSet } = await loadSubscriptionMetaForTenants(rows.map((r) => r.tenant_id || req.tenantId));
+    const tIds = rows.map((r) => r.tenant_id || req.tenantId).filter(Boolean);
+    const [{ subMetaMap, archSet }, unitesMap] = await Promise.all([
+      loadSubscriptionMetaForTenants(tIds),
+      loadUnitsMapForTenants(tIds),
+    ]);
     const enriched = rows
-      .map((r) => enrichSubscriptionRow(r, subMetaMap, new Map(), archSet))
+      .map((r) => enrichSubscriptionRow(r, subMetaMap, unitesMap, archSet))
       .filter((r) => !r.archived_at && ['active', 'actif', 'a_renouveler'].includes(r.statut));
 
     res.json({ subscription: enriched[0] || null });
@@ -414,11 +452,12 @@ async function subscribeSelf(req, res) {
       paymentRow = pCreated || null;
 
       if (paymentRow?.id) {
-        await supabaseAdmin
-          .from('abonnements')
-          .update({ paiement_id: paymentRow.id })
-          .eq('id', data.id)
-          .catch(() => {});
+        try {
+          await supabaseAdmin
+            .from('abonnements')
+            .update({ paiement_id: paymentRow.id })
+            .eq('id', data.id);
+        } catch (_) {}
       }
     }
 
@@ -478,11 +517,12 @@ async function subscribeSelf(req, res) {
     } catch (_) {}
 
     if (promoInfo?.id) {
-      await supabaseAdmin
-        .from('codes_promo')
-        .update({ utilisations_count: (promoInfo.utilisations_count || 0) + 1 })
-        .eq('id', promoInfo.id)
-        .catch(() => {});
+      try {
+        await supabaseAdmin
+          .from('codes_promo')
+          .update({ utilisations_count: (promoInfo.utilisations_count || 0) + 1 })
+          .eq('id', promoInfo.id);
+      } catch (_) {}
     }
 
     // Notifier les admins/staff de l'établissement pour la file "Demandes d'abonnement"
@@ -495,12 +535,14 @@ async function subscribeSelf(req, res) {
           .in('role', ['admin', 'staff']);
         const clientNom = memberProfile ? `${memberProfile.prenom || ''} ${memberProfile.nom || ''}`.trim() : 'Un membre';
         for (const st of staffRows || []) {
-          await supabaseAdmin.from('notifications').insert({
-            user_id: st.id,
-            type: 'abonnement_demande',
-            canal: 'Dashboard',
-            message: `Nouvelle demande d'abonnement (${type}) de ${clientNom} — en attente d'encaissement (${finalTTC.toFixed(3)} DT). [Lien: /admin/abonnements?tab=demandes]`,
-          }).catch(() => {});
+          try {
+            await supabaseAdmin.from('notifications').insert({
+              user_id: st.id,
+              type: 'abonnement_demande',
+              canal: 'Dashboard',
+              message: `Nouvelle demande d'abonnement (${type}) de ${clientNom} — en attente d'encaissement (${finalTTC.toFixed(3)} DT). [Lien: /admin/abonnements?tab=demandes]`,
+            });
+          } catch (_) {}
         }
       } catch (_) {}
     }
@@ -534,6 +576,9 @@ async function approveSubscriptionPayment(req, res) {
       .eq('id', id)
       .single();
     if (subErr || !sub) return res.status(404).json({ error: "Demande d'abonnement introuvable." });
+    if (!hasTenantAccess(req, sub)) {
+      return res.status(403).json({ error: 'Accès refusé : cet abonnement appartient à un autre établissement.' });
+    }
 
     const tid = req.tenantId || sub.tenant_id;
     const { subMetaMap } = await loadSubscriptionMetaForTenants([tid]);
@@ -576,7 +621,7 @@ async function approveSubscriptionPayment(req, res) {
     if (pendingPay) {
       const numeroRecu = pendingPay.numero_recu || await allocateDocumentNumber(supabaseAdmin, tid || pendingPay.tenant_id, 'receipt');
       const totalAmt = roundMillime(pendingPay.total_du ?? meta.montant_ttc ?? pendingPay.montant ?? 0);
-      const { data: paidRow } = await supabaseAdmin
+      let { data: paidRow, error: payUpdErr } = await supabaseAdmin
         .from('paiements')
         .update({
           statut: 'paid',
@@ -589,15 +634,16 @@ async function approveSubscriptionPayment(req, res) {
         })
         .eq('id', pendingPay.id)
         .select('*')
-        .maybeSingle()
-        .catch(async () =>
-          supabaseAdmin
-            .from('paiements')
-            .update({ statut: 'paid', mode, date_paiement: nowIso, numero_recu: numeroRecu })
-            .eq('id', pendingPay.id)
-            .select('*')
-            .maybeSingle()
-        );
+        .maybeSingle();
+      if (payUpdErr) {
+        const retry = await supabaseAdmin
+          .from('paiements')
+          .update({ statut: 'paid', mode, date_paiement: nowIso, numero_recu: numeroRecu })
+          .eq('id', pendingPay.id)
+          .select('*')
+          .maybeSingle();
+        paidRow = retry.data;
+      }
       collectedPay = paidRow || { ...pendingPay, statut: 'paid', numero_recu: numeroRecu };
     }
 
@@ -617,12 +663,14 @@ async function approveSubscriptionPayment(req, res) {
       } catch (_) {}
     }
 
-    await supabaseAdmin.from('notifications').insert({
-      user_id: sub.user_id,
-      type: 'abonnement_active',
-      canal: 'Dashboard',
-      message: `Votre abonnement (${sub.type}) est activé !${collectedPay?.numero_recu ? ` Reçu ${collectedPay.numero_recu}.` : ''} [Lien: /dashboard/abonnement]`,
-    }).catch(() => {});
+    try {
+      await supabaseAdmin.from('notifications').insert({
+        user_id: sub.user_id,
+        type: 'abonnement_active',
+        canal: 'Dashboard',
+        message: `Votre abonnement (${sub.type}) est activé !${collectedPay?.numero_recu ? ` Reçu ${collectedPay.numero_recu}.` : ''} [Lien: /dashboard/abonnement]`,
+      });
+    } catch (_) {}
 
     await logActivity({
       tenantId: tid,
@@ -659,24 +707,41 @@ async function rejectSubscriptionRequest(req, res) {
       .eq('id', id)
       .single();
     if (subErr || !sub) return res.status(404).json({ error: 'Demande introuvable.' });
+    if (!hasTenantAccess(req, sub)) {
+      return res.status(403).json({ error: 'Accès refusé : cet abonnement appartient à un autre établissement.' });
+    }
 
-    const { data: updated, error: updErr } = await supabaseAdmin
+    let { data: updated, error: updErr } = await supabaseAdmin
       .from('abonnements')
       .update({ statut: 'resilie', motif_resiliation: motif })
       .eq('id', id)
       .select('*')
-      .single()
-      .catch(async () =>
-        supabaseAdmin.from('abonnements').update({ statut: 'resilie' }).eq('id', id).select('*').single()
-      );
+      .single();
+    if (updErr) {
+      ({ data: updated, error: updErr } = await supabaseAdmin
+        .from('abonnements')
+        .update({ statut: 'resilie' })
+        .eq('id', id)
+        .select('*')
+        .single());
+    }
+    if (updErr) {
+      ({ data: updated, error: updErr } = await supabaseAdmin
+        .from('abonnements')
+        .update({ statut: 'suspended' })
+        .eq('id', id)
+        .select('*')
+        .single());
+    }
     if (updErr) return res.status(400).json({ error: updErr.message });
 
-    await supabaseAdmin
-      .from('paiements')
-      .update({ statut: 'failed' })
-      .eq('abonnement_id', id)
-      .in('statut', ['pending', 'partial'])
-      .catch(() => {});
+    try {
+      await supabaseAdmin
+        .from('paiements')
+        .update({ statut: 'failed' })
+        .eq('abonnement_id', id)
+        .in('statut', ['pending', 'partial']);
+    } catch (_) {}
 
     const tid = req.tenantId || sub.tenant_id;
     if (tid) {
@@ -689,12 +754,14 @@ async function rejectSubscriptionRequest(req, res) {
       } catch (_) {}
     }
 
-    await supabaseAdmin.from('notifications').insert({
-      user_id: sub.user_id,
-      type: 'abonnement_refuse',
-      canal: 'Dashboard',
-      message: `Votre demande d'abonnement (${sub.type}) n'a pas été retenue. Motif : ${motif}. [Lien: /dashboard/abonnement]`,
-    }).catch(() => {});
+    try {
+      await supabaseAdmin.from('notifications').insert({
+        user_id: sub.user_id,
+        type: 'abonnement_refuse',
+        canal: 'Dashboard',
+        message: `Votre demande d'abonnement (${sub.type}) n'a pas été retenue. Motif : ${motif}. [Lien: /dashboard/abonnement]`,
+      });
+    } catch (_) {}
 
     res.json({ subscription: updated, message: 'Demande refusée.' });
   } catch (err) {
@@ -716,13 +783,22 @@ async function cancelMySubscriptionRequest(req, res) {
       return res.status(400).json({ error: 'Seule une demande en attente de paiement peut être annulée ici.' });
     }
 
-    await supabaseAdmin.from('abonnements').update({ statut: 'resilie' }).eq('id', id).catch(() => {});
-    await supabaseAdmin
+    const { error: cancelSubErr } = await supabaseAdmin.from('abonnements').update({ statut: 'resilie' }).eq('id', id);
+    if (cancelSubErr) {
+      await supabaseAdmin.from('abonnements').update({ statut: 'suspended' }).eq('id', id);
+    }
+    const { error: cancelPayErr } = await supabaseAdmin
       .from('paiements')
       .update({ statut: 'cancelled' })
       .eq('abonnement_id', id)
-      .eq('statut', 'pending')
-      .catch(() => supabaseAdmin.from('paiements').update({ statut: 'failed' }).eq('abonnement_id', id).eq('statut', 'pending').catch(() => {}));
+      .eq('statut', 'pending');
+    if (cancelPayErr) {
+      await supabaseAdmin
+        .from('paiements')
+        .update({ statut: 'failed' })
+        .eq('abonnement_id', id)
+        .eq('statut', 'pending');
+    }
 
     if (sub.tenant_id) {
       try {
@@ -804,6 +880,18 @@ async function resiliateMySubscription(req, res) {
 
 async function updateSubscription(req, res) {
   try {
+    const { data: existingSub, error: existErr } = await supabaseAdmin
+      .from('abonnements')
+      .select('id, tenant_id')
+      .eq('id', req.params.id)
+      .single();
+    if (existErr || !existingSub) {
+      return res.status(404).json({ error: 'Abonnement introuvable.' });
+    }
+    if (!hasTenantAccess(req, existingSub)) {
+      return res.status(403).json({ error: 'Accès refusé : cet abonnement appartient à un autre établissement.' });
+    }
+
     const {
       statut,
       renouvellement_auto,
@@ -1011,6 +1099,16 @@ async function getSubscriptionConsumptions(req, res) {
 
 async function archiveSubscription(req, res) {
   try {
+    const { data: existingSub, error: existErr } = await supabaseAdmin
+      .from('abonnements')
+      .select('id, tenant_id')
+      .eq('id', req.params.id)
+      .single();
+    if (existErr || !existingSub) return res.status(404).json({ error: 'Abonnement introuvable.' });
+    if (!hasTenantAccess(req, existingSub)) {
+      return res.status(403).json({ error: 'Accès refusé : cet abonnement appartient à un autre établissement.' });
+    }
+
     const nowIso = new Date().toISOString();
     let { data, error } = await supabaseAdmin
       .from('abonnements')
@@ -1049,6 +1147,16 @@ async function archiveSubscription(req, res) {
 
 async function restoreSubscription(req, res) {
   try {
+    const { data: existingSub, error: existErr } = await supabaseAdmin
+      .from('abonnements')
+      .select('id, tenant_id')
+      .eq('id', req.params.id)
+      .single();
+    if (existErr || !existingSub) return res.status(404).json({ error: 'Abonnement introuvable.' });
+    if (!hasTenantAccess(req, existingSub)) {
+      return res.status(403).json({ error: 'Accès refusé : cet abonnement appartient à un autre établissement.' });
+    }
+
     let { data, error } = await supabaseAdmin
       .from('abonnements')
       .update({ archived_at: null, archived_by: null, statut: 'active' })

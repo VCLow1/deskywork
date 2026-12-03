@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { guestApi } from '../services/api';
 import { SPACE_TYPE_LABELS } from '../constants/spaceTypes';
-import { formatDT, formatDateTunis, formatTimeTunis, tunisLocalToISO } from '../utils/format';
+import { formatDT, formatDateTunis, formatTimeTunis, tunisLocalToISO, getMinDateTimeLocalTunis, isTunisDateTimeInPast } from '../utils/format';
+import { getDisplayedSpaceRate } from '../utils/pricingMath';
 import { validateTunisianPhone, normalizeTunisianPhone } from '../utils/tunisianPhone';
 import TunisianPhoneInput from '../components/common/TunisianPhoneInput';
 
@@ -125,6 +126,10 @@ export default function GuestBookingPage() {
       if (!proTelCheck.valid) { setError(proTelCheck.error); return; }
     }
     if (!dates.debut || !dates.fin) { setError('Veuillez choisir un créneau.'); return; }
+    if (isTunisDateTimeInPast(dates.debut)) {
+      setError('Impossible de réserver une date ou un horaire passé.');
+      return;
+    }
     if (new Date(dates.debut) >= new Date(dates.fin)) {
       setError('La date de fin doit être après la date de début.'); return;
     }
@@ -348,23 +353,35 @@ export default function GuestBookingPage() {
                       </div>
                     ) : (
                       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                        {espaces.map((esp) => (
-                          <button
-                            key={esp.id}
-                            onClick={() => { setSelected(esp); setNbParticipants(''); }}
-                            className={`rounded-2xl border p-4 text-left transition ${
-                              selected?.id === esp.id
-                                ? 'border-[#ff6a2b] bg-[#fff4ef] ring-2 ring-[#ff6a2b]/15'
-                                : 'border-slate-200 bg-white hover:border-slate-300'
-                            }`}
-                          >
-                            <p className="font-bold text-slate-900">{esp.nom}</p>
-                            <p className="mt-1 text-xs text-slate-500">{SPACE_LABELS[esp.type] || esp.type}{esp.capacite ? ` · ${esp.capacite} pers.` : ''}</p>
-                            {esp.tarif_horaire && (
-                              <p className="mt-2 text-sm font-bold text-[#ff6a2b]">{formatDT(esp.tarif_horaire)} / h</p>
-                            )}
-                          </button>
-                        ))}
+                        {espaces.map((esp) => {
+                          const rateH = getDisplayedSpaceRate(esp, 'horaire');
+                          const rateJ = getDisplayedSpaceRate(esp, 'journalier');
+                          const rateM = getDisplayedSpaceRate(esp, 'mensuel');
+                          return (
+                            <button
+                              key={esp.id}
+                              onClick={() => { setSelected(esp); setNbParticipants(''); }}
+                              className={`rounded-2xl border p-4 text-left transition ${
+                                selected?.id === esp.id
+                                  ? 'border-[#ff6a2b] bg-[#fff4ef] ring-2 ring-[#ff6a2b]/15'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <p className="font-bold text-slate-900">{esp.nom}</p>
+                              <p className="mt-1 text-xs text-slate-500">{SPACE_LABELS[esp.type] || esp.type}{esp.capacite ? ` · ${esp.capacite} pers.` : ''}</p>
+                              {rateH.isActive && (
+                                <p className="mt-2 text-sm font-bold text-[#ff6a2b]">{formatDT(rateH.amount, { showTaxType: rateH.mode })} / h</p>
+                              )}
+                              {(rateJ.isActive || rateM.isActive) && (
+                                <p className="mt-1 text-[11px] font-semibold text-slate-500">
+                                  {rateJ.isActive ? `${formatDT(rateJ.amount, { showTaxType: rateJ.mode })}/j` : ''}
+                                  {rateJ.isActive && rateM.isActive ? ' · ' : ''}
+                                  {rateM.isActive ? `${formatDT(rateM.amount, { showTaxType: rateM.mode })}/mois` : ''}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -377,6 +394,7 @@ export default function GuestBookingPage() {
                         </label>
                         <input
                           type="datetime-local"
+                          min={getMinDateTimeLocalTunis()}
                           value={dates.debut}
                           onChange={(e) => setDates((d) => ({ ...d, debut: e.target.value }))}
                           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-800 outline-none transition focus:border-[#ff6a2b] focus:ring-2 focus:ring-[#ff6a2b]/10"
@@ -388,6 +406,7 @@ export default function GuestBookingPage() {
                         </label>
                         <input
                           type="datetime-local"
+                          min={dates.debut || getMinDateTimeLocalTunis()}
                           value={dates.fin}
                           onChange={(e) => setDates((d) => ({ ...d, fin: e.target.value }))}
                           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-800 outline-none transition focus:border-[#ff6a2b] focus:ring-2 focus:ring-[#ff6a2b]/10"
@@ -398,7 +417,22 @@ export default function GuestBookingPage() {
 
                   <button
                     type="button"
-                    onClick={() => { setError(''); setStep(2); }}
+                    onClick={() => {
+                      if (!dates.debut || !dates.fin) {
+                        setError('Veuillez choisir un créneau.');
+                        return;
+                      }
+                      if (isTunisDateTimeInPast(dates.debut)) {
+                        setError('Impossible de réserver une date ou un horaire passé.');
+                        return;
+                      }
+                      if (new Date(dates.debut) >= new Date(dates.fin)) {
+                        setError('La date de fin doit être après la date de début.');
+                        return;
+                      }
+                      setError('');
+                      setStep(2);
+                    }}
                     disabled={!coworking || !selected || !dates.debut || !dates.fin}
                     className="w-full rounded-2xl bg-[#ff6a2b] px-4 py-3.5 text-sm font-bold text-white shadow-[0_12px_25px_rgba(255,106,43,0.28)] transition hover:bg-[#f55d1f] disabled:cursor-not-allowed disabled:opacity-40"
                   >

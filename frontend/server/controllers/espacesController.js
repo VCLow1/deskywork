@@ -3,6 +3,7 @@ const { supabaseAdmin } = require('../config/supabase');
 const { applyTenantFilter } = require('../middleware/guards');
 const { getBookingAvailability, FORMATION_ROOM_UNAVAILABLE } = require('../models/helpers');
 const { logActivity, hasFutureUntreatedReservations } = require('../models/activityLogger');
+const { resolveSpaceTaxModes } = require('../models/pricingMath');
 
 async function listEspaces(req, res) {
   try {
@@ -17,19 +18,31 @@ async function listEspaces(req, res) {
     const { data, error } = await query;
     if (error) return res.status(500).json({ error: error.message });
 
-    let archivedIds = new Set();
-    const tid = req.tenantId || req.query.tenant_id;
-    if (tid) {
-      const { data: tRow } = await supabaseAdmin.from('tenants').select('settings').eq('id', tid).maybeSingle();
-      if (Array.isArray(tRow?.settings?.archived_espaces)) {
-        archivedIds = new Set(tRow.settings.archived_espaces);
+    const tenantIds = Array.from(new Set((data || []).map((e) => e.tenant_id).filter(Boolean)));
+    const settingsByTenant = new Map();
+    if (tenantIds.length > 0) {
+      const { data: tRows } = await supabaseAdmin.from('tenants').select('id, settings').in('id', tenantIds);
+      for (const t of tRows || []) {
+        settingsByTenant.set(t.id, t.settings || {});
       }
+    } else if (req.tenantId || req.query.tenant_id) {
+      const tid = req.tenantId || req.query.tenant_id;
+      const { data: tRow } = await supabaseAdmin.from('tenants').select('id, settings').eq('id', tid).maybeSingle();
+      if (tRow) settingsByTenant.set(tRow.id, tRow.settings || {});
     }
 
-    const list = (data || []).map((e) => ({
-      ...e,
-      archived_at: e.archived_at || (archivedIds.has(e.id) ? (e.updated_at || e.created_at) : null),
-    }));
+    const list = (data || []).map((e) => {
+      const tSettings = settingsByTenant.get(e.tenant_id) || {};
+      const archivedIds = new Set(Array.isArray(tSettings.archived_espaces) ? tSettings.archived_espaces : []);
+      const modes = resolveSpaceTaxModes(e, tSettings);
+      return {
+        ...e,
+        tarif_horaire_tax_mode: e.tarif_horaire_tax_mode || modes.horaire,
+        tarif_journalier_tax_mode: e.tarif_journalier_tax_mode || modes.journalier,
+        tarif_mensuel_tax_mode: e.tarif_mensuel_tax_mode || modes.mensuel,
+        archived_at: e.archived_at || (archivedIds.has(e.id) ? (e.updated_at || e.created_at) : null),
+      };
+    });
     const espaces = includeArchived ? list : list.filter((e) => !e.archived_at);
     res.json({ espaces });
   } catch (err) {

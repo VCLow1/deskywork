@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { guestApi, floorPlansApi } from '../services/api';
-import { supabase } from '../supabaseClient';
+import { guestApi } from '../services/api';
 import BrandLogo from '../components/layout/BrandLogo';
-import FloorPlanBookingView from '../components/floorplan/FloorPlanBookingView';
 import { useTheme } from '../context/ThemeContext';
 import { formatDT } from '../utils/format';
+import { getDisplayedSpaceRate } from '../utils/pricingMath';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
 
 /* ─── Charte DeskyWork dynamique ─── */
@@ -97,50 +96,6 @@ export default function CoworkingDetail() {
   const [coworking, setCoworking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [floorPlans, setFloorPlans] = useState([]);
-  const [spacesViewMode, setSpacesViewMode] = useState('list'); // 'list' par défaut si aucun plan
-
-  useEffect(() => {
-    const tid = coworking?.id;
-    if (!tid) return;
-    floorPlansApi.getPublic(tid)
-      .then((res) => {
-        const list = res?.floor_plans || [];
-        setFloorPlans(list);
-        if (list.length > 0) setSpacesViewMode('plan');
-      })
-      .catch(() => {
-        setFloorPlans([]);
-      });
-  }, [coworking?.id]);
-
-  const handleReserveFromPlan = async ({ espaceId, itemId, itemLabel, date, start, end }) => {
-    if (!espaceId) return;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const qs = new URLSearchParams({
-        espaceId,
-        date,
-        start,
-        end,
-        itemId: itemId || '',
-        itemLabel: itemLabel || '',
-      }).toString();
-      if (session?.user) {
-        navigate(`/book/step3?${qs}`);
-        return;
-      }
-    } catch (_) {}
-    const guestQs = new URLSearchParams({
-      tenantId: coworking?.id || id,
-      espaceId,
-      debut: `${date}T${start}`,
-      fin: `${date}T${end}`,
-      itemId: itemId || '',
-      itemLabel: itemLabel || '',
-    }).toString();
-    navigate(`/book-guest?${guestQs}`);
-  };
 
   useEffect(() => {
     async function load() {
@@ -468,70 +423,7 @@ export default function CoworkingDetail() {
           </div>
         ) : null}
 
-        {floorPlans.length > 0 && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 style={{ fontFamily: 'Sora', fontWeight: 800, color: EC.navy, fontSize: '1.25rem', margin: 0 }}>
-                Disponibilités &amp; Emplacements
-              </h3>
-              <p style={{ color: EC.muted, fontSize: '.85rem', margin: '4px 0 0' }}>
-                Visualisez les postes et salles libres sur le plan 2D ou parcourez la liste complète.
-              </p>
-            </div>
-            <div style={{ display: 'inline-flex', padding: 4, borderRadius: 14, background: EC.cardBg, border: `1.5px solid ${EC.outline}`, gap: 4 }}>
-              <button
-                type="button"
-                onClick={() => setSpacesViewMode('plan')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  border: 'none',
-                  fontSize: '.82rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  background: spacesViewMode === 'plan' ? '#f95d00' : 'transparent',
-                  color: spacesViewMode === 'plan' ? '#ffffff' : EC.muted,
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>map</span>
-                Vue Plan 2D
-              </button>
-              <button
-                type="button"
-                onClick={() => setSpacesViewMode('list')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  border: 'none',
-                  fontSize: '.82rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  background: spacesViewMode === 'list' ? '#f95d00' : 'transparent',
-                  color: spacesViewMode === 'list' ? '#ffffff' : EC.muted,
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>view_module</span>
-                Vue Liste
-              </button>
-            </div>
-          </div>
-        )}
-
-        {spacesViewMode === 'plan' && floorPlans.length > 0 ? (
-          <div className="mb-4">
-            <FloorPlanBookingView
-              tenantId={coworking.id}
-              initialPlans={floorPlans}
-              onReserve={handleReserveFromPlan}
-            />
-          </div>
-        ) : !c.espaces || c.espaces.length === 0 ? (
+        {!c.espaces || c.espaces.length === 0 ? (
           <div className="text-center" style={{ background: EC.cardBg, border: `1.5px solid ${EC.outline}`, borderRadius: 20, padding: '3rem' }}>
             <span className="material-symbols-outlined" style={{ fontSize: 40, color: EC.outline }}>room</span>
             <p style={{ color: EC.muted, margin: '12px 0 0' }}>Aucun espace publié pour le moment.</p>
@@ -540,7 +432,9 @@ export default function CoworkingDetail() {
           <div className="row g-4">
             {c.espaces.map((esp) => {
               const img = esp.photo_url || (Array.isArray(esp.photos_urls) && esp.photos_urls[0]) || (Array.isArray(esp.photos) && esp.photos[0]) || c.cover_url || FALLBACK_IMG;
-              const tarifH = Number(esp.tarif_horaire ?? esp.tarif_heure ?? 0);
+              const rateH = getDisplayedSpaceRate(esp, 'horaire');
+              const rateJ = getDisplayedSpaceRate(esp, 'journalier');
+              const rateM = getDisplayedSpaceRate(esp, 'mensuel');
               return (
                 <div key={esp.id} className="col-md-6 col-lg-4">
                   <div style={{ background: EC.cardBg, borderRadius: 22, overflow: 'hidden', border: `1.5px solid ${EC.outline}`, boxShadow: dark ? '0 12px 28px rgba(0,0,0,0.4)' : '0 12px 28px rgba(15,23,42,0.06)', height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -552,16 +446,30 @@ export default function CoworkingDetail() {
                         <span style={{ background: dark ? 'rgba(249,93,0,0.2)' : '#e0f2fe', color: dark ? '#ffb599' : '#0f172a', padding: '4px 10px', borderRadius: 999, fontWeight: 800, fontSize: '.68rem', textTransform: 'uppercase', letterSpacing: '.5px' }}>
                           {SPACE_LABELS[esp.type] || esp.type}
                         </span>
-                        {tarifH > 0 && (
-                          <span style={{ fontFamily: 'Sora', fontWeight: 800, color: EC.cobalt, fontSize: '1.1rem' }}>
-                            {formatDT(tarifH)} <span style={{ fontSize: 11, fontWeight: 700, color: EC.muted }}>/ h</span>
+                        {rateH.isActive && (
+                          <span style={{ fontFamily: 'Sora', fontWeight: 800, color: EC.cobalt, fontSize: '1.05rem' }}>
+                            {formatDT(rateH.amount, { showTaxType: rateH.mode })} <span style={{ fontSize: 11, fontWeight: 700, color: EC.muted }}>/ h</span>
                           </span>
                         )}
                       </div>
                       <h3 style={{ fontFamily: 'Sora', fontWeight: 800, color: EC.navy, fontSize: '1.15rem', marginBottom: 8 }}>{esp.nom}</h3>
-                      <p style={{ color: EC.muted, fontSize: '.88rem', margin: '0 0 1rem', flex: 1, lineHeight: 1.7 }}>
+                      <p style={{ color: EC.muted, fontSize: '.88rem', margin: '0 0 0.75rem', flex: 1, lineHeight: 1.7 }}>
                         Capacité : jusqu'à <strong style={{ color: EC.navy }}>{esp.capacite}</strong> personnes.
                       </p>
+                      {(rateJ.isActive || rateM.isActive) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: '0.9rem', fontSize: '.76rem', color: EC.muted, fontWeight: 700 }}>
+                          {rateJ.isActive && (
+                            <span style={{ background: EC.soft, color: EC.cobalt, padding: '3px 8px', borderRadius: 8 }}>
+                              {formatDT(rateJ.amount, { showTaxType: rateJ.mode })} / jour
+                            </span>
+                          )}
+                          {rateM.isActive && (
+                            <span style={{ background: EC.soft, color: EC.navy, padding: '3px 8px', borderRadius: 8 }}>
+                              {formatDT(rateM.amount, { showTaxType: rateM.mode })} / mois
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <button
                         onClick={() => navigate(`/book-guest?tenantId=${c.id}&espaceId=${esp.id}`)}
                         style={{ background: 'linear-gradient(135deg, #f95d00 0%, #ff8a3d 100%)', color: '#ffffff', border: 'none', borderRadius: 12, padding: '11px 12px', fontWeight: 800, cursor: 'pointer', fontSize: '.88rem', boxShadow: '0 12px 22px rgba(249,93,0,0.25)' }}

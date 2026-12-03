@@ -9,7 +9,7 @@ import AdminAgenda from './AdminAgenda';
 import NewReservationModal from '../components/reservations/NewReservationModal';
 import WalkInSessionModal from '../components/sessions/WalkInSessionModal';
 import Money from '../components/common/Money';
-import { formatDateDMY, formatTime24h, tunisLocalToISO } from '../utils/format';
+import { formatDateDMY, formatTime24h, tunisLocalToISO, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast } from '../utils/format';
 
 const STATUT_CONFIG = {
   pending: {
@@ -1078,6 +1078,14 @@ export default function AdminReservations({ session }) {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setMoveAlternatives(null);
+                  if (isTunisDateTimeInPast(moveForm.date, moveForm.heure_debut)) {
+                    setError('Impossible de déplacer une réservation vers une date ou un horaire passé.');
+                    return;
+                  }
+                  if (moveForm.heure_debut >= moveForm.heure_fin) {
+                    setError("L'heure de fin doit être postérieure à l'heure de début.");
+                    return;
+                  }
                   try {
                     await bookingApi.move(moveModalBooking.id, {
                       date_debut: tunisLocalToISO(`${moveForm.date}T${moveForm.heure_debut}`),
@@ -1100,15 +1108,15 @@ export default function AdminReservations({ session }) {
                 <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="block text-xs font-bold mb-1">Date</label>
-                    <input type="date" required value={moveForm.date} onChange={(e) => setMoveForm((f) => ({ ...f, date: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
+                    <input type="date" required min={getTodayTunisYmd()} value={moveForm.date} onChange={(e) => setMoveForm((f) => ({ ...f, date: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">Début</label>
-                    <input type="time" required value={moveForm.heure_debut} onChange={(e) => setMoveForm((f) => ({ ...f, heure_debut: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
+                    <input type="time" required min={moveForm.date === getTodayTunisYmd() ? getNowTunisHHMM() : undefined} value={moveForm.heure_debut} onChange={(e) => setMoveForm((f) => ({ ...f, heure_debut: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">Fin</label>
-                    <input type="time" required value={moveForm.heure_fin} onChange={(e) => setMoveForm((f) => ({ ...f, heure_fin: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
+                    <input type="time" required min={moveForm.heure_debut || undefined} value={moveForm.heure_fin} onChange={(e) => setMoveForm((f) => ({ ...f, heure_fin: e.target.value }))} className="w-full rounded-xl border px-2.5 py-2 text-xs" />
                   </div>
                 </div>
                 <div>

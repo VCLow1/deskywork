@@ -10,7 +10,7 @@ import {
   getItemTypeMeta,
   getFloorPlanPalette,
 } from './floorPlanConstants';
-import { formatPriceOrFree } from '../../utils/format';
+import { formatPriceOrFree, getTodayTunisYmd, isTunisDateTimeInPast } from '../../utils/format';
 import Money from '../common/Money';
 
 const START_HOURS = Array.from({ length: 14 }, (_, i) => `${String(7 + i).padStart(2, '0')}:00`);
@@ -56,6 +56,34 @@ export default function FloorPlanBookingView({
   };
 
   const hasExternalPlans = Array.isArray(externalPlans);
+  const todayTunis = getTodayTunisYmd();
+  const isTodaySelected = date === todayTunis;
+  const availableStartHours = useMemo(() => {
+    if (!isTodaySelected) return START_HOURS;
+    const future = START_HOURS.filter((h) => !isTunisDateTimeInPast(date, h));
+    return future.length > 0 ? future : START_HOURS;
+  }, [isTodaySelected, date]);
+  const availableEndHours = useMemo(() => {
+    if (!isTodaySelected) return END_HOURS;
+    return END_HOURS.filter((h) => h > startTime && !isTunisDateTimeInPast(date, h));
+  }, [isTodaySelected, date, startTime]);
+
+  useEffect(() => {
+    if (isControlledSlot) return;
+    if (date && date < todayTunis) {
+      setDate(todayTunis);
+      return;
+    }
+    if (isTodaySelected && isTunisDateTimeInPast(date, startTime)) {
+      const nextH = availableStartHours.find((h) => !isTunisDateTimeInPast(date, h));
+      if (nextH) {
+        setStartTime(nextH);
+        const hNum = parseInt(nextH.split(':')[0], 10) || 8;
+        const nextEnd = `${String(Math.min(22, hNum + 2)).padStart(2, '0')}:00`;
+        setEndTime(nextEnd);
+      }
+    }
+  }, [isControlledSlot, date, startTime, todayTunis, isTodaySelected, availableStartHours]);
   const [plans, setPlans] = useState(externalPlans || initialPlans || []);
   const [activePlanId, setActivePlanId] = useState((externalPlans || initialPlans)?.[0]?.id || null);
   const [selectedItemId, setSelectedItemId] = useState(null);
@@ -72,7 +100,8 @@ export default function FloorPlanBookingView({
     }
   }, [externalPlans]);
 
-  const slotInvalid = startTime >= endTime;
+  const slotInPast = isTunisDateTimeInPast(date, startTime);
+  const slotInvalid = startTime >= endTime || slotInPast;
 
   const refreshAvailability = useCallback(async ({ silent = false } = {}) => {
     if (!tenantId || slotInvalid || hasExternalPlans) return;
@@ -199,8 +228,8 @@ export default function FloorPlanBookingView({
                 className="w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none"
                 style={inputStyle}
               >
-                {START_HOURS.map((h) => (
-                  <option key={h} value={h}>{h}</option>
+                {availableStartHours.map((h) => (
+                  <option key={h} value={h} disabled={isTodaySelected && isTunisDateTimeInPast(date, h)}>{h}</option>
                 ))}
               </select>
             </div>
@@ -215,8 +244,8 @@ export default function FloorPlanBookingView({
                 className="w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none"
                 style={inputStyle}
               >
-                {END_HOURS.map((h) => (
-                  <option key={h} value={h}>{h}</option>
+                {availableEndHours.map((h) => (
+                  <option key={h} value={h} disabled={isTodaySelected && isTunisDateTimeInPast(date, h)}>{h}</option>
                 ))}
               </select>
             </div>

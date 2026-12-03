@@ -9,6 +9,7 @@ const {
 const { applyTenantFilter } = require('../middleware/guards');
 const { broadcastNouvelleFormation } = require('../services/notificationService');
 const { roundMillime, computeTTC, computeHTFromTTC } = require('../models/pricingMath');
+const { assertNotInPast } = require('../models/bookingAvailability');
 
 function computeFormationPricing(f, defaultTva = 19) {
   const tvaPct = Number.isFinite(Number(f?.tva_pct)) && Number(f.tva_pct) >= 0
@@ -194,6 +195,14 @@ async function createFormation(req, res) {
 
     if (!titre || !formateur_id || !date_debut || !date_fin || !capacite_max) {
       return res.status(400).json({ error: 'titre, formateur_id, date_debut, date_fin et capacite_max sont requis.' });
+    }
+    try {
+      assertNotInPast(date_debut);
+    } catch (pastErr) {
+      return res.status(pastErr.statusCode || 400).json({
+        error: pastErr.message,
+        code: pastErr.code || 'PAST_DATE_NOT_ALLOWED',
+      });
     }
     if (new Date(date_debut) >= new Date(date_fin)) {
       return res.status(400).json({ error: 'date_fin doit être postérieure à date_debut.' });
@@ -399,6 +408,19 @@ async function updateFormation(req, res) {
     const newFin = updates.date_fin || existing.date_fin;
     const newEspace = updates.espace_id !== undefined ? (updates.espace_id || null) : existing.espace_id;
 
+    if (updates.date_debut) {
+      try {
+        assertNotInPast(newDebut, {
+          existingDateDebut: existing.date_debut,
+          allowUnchangedExisting: true,
+        });
+      } catch (pastErr) {
+        return res.status(pastErr.statusCode || 400).json({
+          error: pastErr.message,
+          code: pastErr.code || 'PAST_DATE_NOT_ALLOWED',
+        });
+      }
+    }
     if (new Date(newDebut) >= new Date(newFin)) {
       return res.status(400).json({ error: 'date_fin doit être postérieure à date_debut.' });
     }

@@ -7,28 +7,15 @@ import Navbar from '../components/layout/Navbar';
 import BrandLogo from '../components/layout/BrandLogo';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
-import { SPACE_TYPES, SPACE_TYPE_LABELS, EQUIPMENTS } from '../constants/spaceTypes';
 import { SAAS_PACKS } from '../constants/saasPacks';
 import { PLANS } from '../config/plans';
 import Money from '../components/common/Money';
 import PackDetailPanel from '../components/packs/PackDetailPanel';
-import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
-import { formatDT, formatDateTunis, formatTimeTunis, formatPrice } from '../utils/format';
+import { formatDT, formatDateTunis, formatTimeTunis, formatPrice, getTodayTunisYmd } from '../utils/format';
+import { getDisplayedSpaceRate } from '../utils/pricingMath';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
 const partnerThirtyThree = PARTNER_THIRTY_THREE_BASE64;
 const partnerNero = PARTNER_NERO_BASE64;
-
-const EQUIPMENT_ICONS = {
-  'Wi-Fi': 'wifi',
-  'Projecteur': 'videocam',
-  'Visioconférence': 'video_camera_front',
-  'Tableau blanc': 'draw',
-  'Imprimante': 'print',
-  'Climatisation': 'ac_unit',
-  'Café / Thé': 'local_cafe',
-  'Parking': 'local_parking',
-  'Accès 24/7': 'schedule',
-};
 
 /* ─── Charte DeskyWork dynamique ─── */
 function getThemeColors(dark) {
@@ -400,7 +387,7 @@ const HERO_SLIDES = [
 ];
 
 /* ─── Modale Promos ─── */
-function PromoModal({ tenant, onClose, dark }) {
+function PromoModal({ tenant, onClose, dark, bookingUrl }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -515,12 +502,25 @@ function PromoModal({ tenant, onClose, dark }) {
               to={`/coworking/${tenant.id}`}
               onClick={onClose}
               style={{
-                flex: 1, textAlign: 'center', background: '#f95d00', color: '#fff',
-                borderRadius: 12, padding: '11px 0', fontWeight: 700, fontSize: '.9rem',
+                flex: 1, textAlign: 'center',
+                border: `1.5px solid ${dark ? 'rgba(255,255,255,0.2)' : '#e2e8f0'}`,
+                color: dark ? '#fbffff' : '#100f0d',
+                borderRadius: 12, padding: '11px 0', fontWeight: 700, fontSize: '.86rem',
                 textDecoration: 'none',
               }}
             >
-              Voir l'établissement &amp; Réserver
+              Voir l&apos;établissement
+            </Link>
+            <Link
+              to={bookingUrl || `/book-guest?tenantId=${tenant.id}`}
+              onClick={onClose}
+              style={{
+                flex: 1, textAlign: 'center', background: '#f95d00', color: '#fff',
+                borderRadius: 12, padding: '11px 0', fontWeight: 800, fontSize: '.9rem',
+                textDecoration: 'none',
+              }}
+            >
+              Réserver maintenant
             </Link>
           </div>
         </div>
@@ -671,46 +671,40 @@ export default function Landing({ session }) {
   const [tenants, setTenants] = useState(STATIC_FALLBACK_TENANTS);
   const [publicEspaces, setPublicEspaces] = useState(STATIC_FALLBACK_ESPACES);
   const [publicFormations, setPublicFormations] = useState([]);
-  const [searchVille, setSearchVille] = useState('');
-  const [searchType, setSearchType] = useState('');
-  const [searchCapacite, setSearchCapacite] = useState('');
-  const [searchDate, setSearchDate] = useState('');
-  const [searchHeureDebut, setSearchHeureDebut] = useState('09:00');
-  const [searchHeureFin, setSearchHeureFin] = useState('17:00');
-  const [searchEquipements, setSearchEquipements] = useState([]);
-  const [searchBudgetMax, setSearchBudgetMax] = useState('');
-  const [searchPartnerOnly, setSearchPartnerOnly] = useState(false);
-  const [searchKeyword, setSearchKeyword] = useState('');
-  const [showSearchResults, setShowSearchResults] = useState(false);
+  const [selectedCityKey, setSelectedCityKey] = useState('');
+  const [citySearchFilter, setCitySearchFilter] = useState('');
+  const [selectedBookingTenant, setSelectedBookingTenant] = useState(null);
 
-  /* Compteur de filtres actifs */
-  const activeFiltersCount = useMemo(() => {
-    let count = 0;
-    if (searchVille) count++;
-    if (searchType) count++;
-    if (searchCapacite) count++;
-    if (searchBudgetMax) count++;
-    if (searchPartnerOnly) count++;
-    if (searchKeyword) count++;
-    count += searchEquipements.length;
-    return count;
-  }, [searchVille, searchType, searchCapacite, searchBudgetMax, searchPartnerOnly, searchKeyword, searchEquipements]);
-
-  const resetAllFilters = () => {
-    setSearchVille('');
-    setSearchType('');
-    setSearchCapacite('');
-    setSearchBudgetMax('');
-    setSearchPartnerOnly(false);
-    setSearchKeyword('');
-    setSearchEquipements([]);
-    setSearchDate('');
+  const userRole = String(session?.user?.user_metadata?.role || '').toLowerCase();
+  const isBookerLoggedIn = Boolean(
+    session?.user && ['member', 'membre', 'formateur', 'trainer', 'company', 'entreprise'].includes(userRole)
+  );
+  const getBookingUrlForTenant = (tenantId, extraParams = {}) => {
+    if (!tenantId) return '/book-guest';
+    const basePath = isBookerLoggedIn ? '/book/step1' : '/book-guest';
+    const qs = new URLSearchParams({ tenantId, ...extraParams }).toString();
+    return `${basePath}?${qs}`;
+  };
+  const trackTenantAction = (tenantId, action = 'click') => {
+    if (!tenantId) return;
+    try {
+      fetch(`${API_URL}/api/public/coworkings/${tenantId}/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch (_) {}
+  };
+  const handleReserveTenant = (tenant) => {
+    if (!tenant?.id) return;
+    setSelectedBookingTenant(tenant);
+    trackTenantAction(tenant.id, 'booking');
+    navigate(getBookingUrlForTenant(tenant.id));
   };
 
   /* Onglets d'intention Hero (CDC v3.0 Premium) */
   const [activeHeroTab, setActiveHeroTab] = useState('espaces'); // 'espaces' | 'formations' | 'b2b'
-  const [showFilterPopover, setShowFilterPopover] = useState(false);
-  const filterPopoverRef = useRef(null);
 
   /* Recherche Formations */
   const [searchFormationKeyword, setSearchFormationKeyword] = useState('');
@@ -732,19 +726,6 @@ export default function Landing({ session }) {
     }, 2800);
     return () => clearInterval(timer);
   }, [rotatingWords.length]);
-
-  // Fermer le popover filtres au clic extérieur
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (filterPopoverRef.current && !filterPopoverRef.current.contains(e.target)) {
-        setShowFilterPopover(false);
-      }
-    };
-    if (showFilterPopover) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showFilterPopover]);
 
   const [slide, setSlide] = useState(0);
   const [hovering, setHovering] = useState(false);
@@ -787,12 +768,6 @@ export default function Landing({ session }) {
     }
   };
 
-  const toggleEquipement = (eq) => {
-    setSearchEquipements((prev) =>
-      prev.includes(eq) ? prev.filter((item) => item !== eq) : [...prev, eq]
-    );
-  };
-
   const villesDisponibles = Array.from(
     new Set(
       [
@@ -802,44 +777,68 @@ export default function Landing({ session }) {
     )
   ).sort();
 
-  const featuredTenantIdSet = useMemo(
-    () => new Set((tenants || []).filter((t) => t.is_featured).map((t) => t.id)),
-    [tenants]
+  const minSpaceByTenant = useMemo(() => {
+    const map = new Map();
+    (publicEspaces || []).forEach((esp) => {
+      if (!esp?.tenant_id) return;
+      const info = getDisplayedSpaceRate(esp, 'horaire');
+      if (!info || info.amount <= 0) return;
+      const prev = map.get(esp.tenant_id);
+      if (!prev || info.amount < prev.amount) {
+        map.set(esp.tenant_id, info);
+      }
+    });
+    return map;
+  }, [publicEspaces]);
+
+  // Étape 1 du tunnel Landing : villes disposant d'au moins un coworking avec espaces actifs
+  const activeCities = useMemo(() => {
+    const spaceCountByTenant = new Map();
+    (publicEspaces || []).forEach((e) => {
+      if (e?.tenant_id) {
+        spaceCountByTenant.set(e.tenant_id, (spaceCountByTenant.get(e.tenant_id) || 0) + 1);
+      }
+    });
+    const cityMap = new Map();
+    (tenants || []).forEach((t) => {
+      if (!t || t.statut === 'inactif') return;
+      const totalSpaces = Number(t.space_count ?? spaceCountByTenant.get(t.id) ?? 0);
+      if (totalSpaces <= 0) return;
+      const rawCity = String(t.ville || '').trim();
+      if (!rawCity) return;
+      const key = rawCity.toLowerCase();
+      if (!cityMap.has(key)) {
+        cityMap.set(key, { key, label: rawCity, coworkings: [] });
+      }
+      cityMap.get(key).coworkings.push({
+        ...t,
+        effective_space_count: totalSpaces,
+      });
+    });
+    return Array.from(cityMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+  }, [tenants, publicEspaces]);
+
+  const selectedCityObj = useMemo(
+    () => activeCities.find((c) => c.key === selectedCityKey) || null,
+    [activeCities, selectedCityKey]
   );
 
-  const filteredEspaces = publicEspaces
-    .filter((esp) => {
-      const villeEsp = esp.tenants?.ville || '';
-      const nomEsp = esp.nom || '';
-      const tenantNom = esp.tenants?.nom || '';
-
-      if (searchKeyword && !(`${nomEsp} ${tenantNom} ${villeEsp}`).toLowerCase().includes(searchKeyword.toLowerCase())) return false;
-      if (searchVille && !villeEsp.toLowerCase().includes(searchVille.toLowerCase())) return false;
-      if (searchType && esp.type !== searchType) return false;
-      if (searchCapacite && Number(esp.capacite || 1) < Number(searchCapacite)) return false;
-      if (searchBudgetMax && Number(esp.tarif_horaire || 0) > Number(searchBudgetMax)) return false;
-      if (searchPartnerOnly) {
-        const isOfficial = /nero|thirty\s*three/i.test(tenantNom) || featuredTenantIdSet.has(esp.tenant_id);
-        if (!isOfficial) return false;
-      }
-      if (searchEquipements.length > 0) {
-        const espEq = Array.isArray(esp.equipements)
-          ? esp.equipements.map((x) => String(x).toLowerCase())
-          : [];
-        const hasAll = searchEquipements.every((wanted) =>
-          espEq.some((have) => have.includes(wanted.toLowerCase()))
-        );
-        if (!hasAll) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      // Priorité algorithmique : établissements Pro / brique Landing Page en tête avant Essentiel
-      const aFeat = featuredTenantIdSet.has(a.tenant_id) ? 1 : 0;
-      const bFeat = featuredTenantIdSet.has(b.tenant_id) ? 1 : 0;
+  const filteredCityCoworkings = useMemo(() => {
+    if (!selectedCityObj) return [];
+    const list = [...selectedCityObj.coworkings];
+    return list.sort((a, b) => {
+      const aFeat = a.is_featured ? 1 : 0;
+      const bFeat = b.is_featured ? 1 : 0;
       if (bFeat !== aFeat) return bFeat - aFeat;
       return String(a.nom || '').localeCompare(String(b.nom || ''), 'fr');
     });
+  }, [selectedCityObj]);
+
+  const filteredCityOptions = useMemo(() => {
+    const q = citySearchFilter.trim().toLowerCase();
+    if (!q) return activeCities;
+    return activeCities.filter((c) => c.label.toLowerCase().includes(q));
+  }, [activeCities, citySearchFilter]);
 
   const filteredPublicFormations = useMemo(() => {
     return publicFormations.filter((f) => {
@@ -863,16 +862,6 @@ export default function Landing({ session }) {
       return true;
     });
   }, [publicFormations, searchFormationKeyword, searchFormationVille, searchFormationDate]);
-
-  const buildSearchBookingLink = (esp) => {
-    const tid = esp.tenant_id || '';
-    const params = new URLSearchParams({ tenantId: tid, espaceId: esp.id });
-    if (searchDate) {
-      params.set('debut', `${searchDate}T${searchHeureDebut || '09:00'}`);
-      params.set('fin', `${searchDate}T${searchHeureFin || '17:00'}`);
-    }
-    return `/book-guest?${params.toString()}`;
-  };
 
   useEffect(() => {
     const onVis = () => setHidden(document.hidden);
@@ -963,12 +952,8 @@ export default function Landing({ session }) {
         'Sponsoring Facebook & Instagram',
         'Module Réservation seul (fixe ou commission)',
       ],
-      cta: 'Simuler mon devis',
-      ctaTo: '#premium-simulator',
-      onCtaClick: () => {
-        const el = document.getElementById('premium-simulator');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      },
+      cta: 'Configurer mon pack',
+      ctaTo: '/espaces-partenaires?pack=premium_custom',
       onInspect: () => setInspectedLandingPack((prev) => (prev === 'premium_custom' ? null : 'premium_custom')),
       isInspected: inspectedLandingPack === 'premium_custom',
       highlighted: false,
@@ -1968,348 +1953,274 @@ export default function Landing({ session }) {
 
               {/* ── CONTENU DYNAMIQUE SELON L'ONGLET SÉLECTIONNÉ ── */}
               {activeHeroTab === 'espaces' && (
-                <div className="hero-fly hero-fly-3" style={{ maxWidth: 1240, width: '100%' }}>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setShowSearchResults(true);
-                      const el = document.getElementById('search-results') || document.getElementById('espaces') || document.getElementById('about');
-                      if (el) el.scrollIntoView({ behavior: 'smooth' });
-                    }}
+                <div className="hero-fly hero-fly-3" style={{ maxWidth: 980, width: '100%' }}>
+                  <div
                     className="hero-search-dock"
+                    style={{
+                      padding: '1.25rem 1.35rem',
+                      borderRadius: 22,
+                    }}
                   >
-                    <div className="hero-dock-fields">
-                      {/* 1. Ville */}
-                      <div className="hero-dock-cell">
-                        <div className="hero-cell-icon">
-                          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>location_on</span>
-                        </div>
-                        <div className="hero-cell-meta">
-                          <label className="hero-cell-label">{t('landing.city')}</label>
-                          <input
-                            list="deskywork-villes"
-                            value={searchVille}
-                            onChange={(e) => setSearchVille(e.target.value)}
-                            placeholder="Tunis, Sousse, Sfax..."
-                            className="hero-cell-input"
-                          />
-                          <datalist id="deskywork-villes">
-                            {villesDisponibles.map((v) => <option key={v} value={v} />)}
-                          </datalist>
-                        </div>
-                      </div>
-
-                      {/* 2. Typologie d'espace */}
-                      <div className="hero-dock-cell">
-                        <div className="hero-cell-icon">
-                          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>meeting_room</span>
-                        </div>
-                        <div className="hero-cell-meta">
-                          <label className="hero-cell-label">{t('landing.spaceType')}</label>
-                          <select
-                            value={searchType}
-                            onChange={(e) => setSearchType(e.target.value)}
-                            className="hero-cell-select"
-                          >
-                            <option value="">{t('landing.allTypes')}</option>
-                            {SPACE_TYPES.map((st) => (
-                              <option key={st.value} value={st.value}>
-                                {lang === 'en' ? (st.labelEn || st.label) : st.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* 3. Date */}
-                      <div className="hero-dock-cell">
-                        <div className="hero-cell-icon">
-                          <span className="material-symbols-outlined" style={{ fontSize: 19 }}>calendar_month</span>
-                        </div>
-                        <div className="hero-cell-meta">
-                          <label className="hero-cell-label">{t('landing.date')}</label>
-                          <input
-                            type="date"
-                            value={searchDate}
-                            onChange={(e) => setSearchDate(e.target.value)}
-                            className="hero-cell-input"
-                          />
-                        </div>
-                      </div>
-
-                      {/* 4. Capacité / Personnes */}
-                      <div className="hero-dock-cell no-divider">
-                        <div className="hero-cell-icon">
-                          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>group</span>
-                        </div>
-                        <div className="hero-cell-meta">
-                          <label className="hero-cell-label">{t('landing.capacity')}</label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={searchCapacite}
-                            onChange={(e) => setSearchCapacite(e.target.value)}
-                            placeholder="2 pers."
-                            className="hero-cell-input"
-                          />
-                        </div>
-                      </div>
-
-                      {/* 5. Bouton Filtres trigger */}
-                      <div style={{ padding: '4px' }}>
-                        <button
-                          type="button"
-                          onClick={() => setShowFilterPopover(!showFilterPopover)}
-                          className={`btn-filter-trigger ${showFilterPopover || activeFiltersCount > 0 ? 'active' : ''}`}
-                          title={(t('landing.filters') || 'Filtres').replace(':', '').trim()}
-                        >
-                          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>tune</span>
-                          <span>{(t('landing.filters') || 'Filtres').replace(':', '').trim()}</span>
-                          {activeFiltersCount > 0 && (
-                            <span className="filter-badge-count">{activeFiltersCount}</span>
-                          )}
-                          <span
-                            className="material-symbols-outlined"
-                            style={{
-                              fontSize: 18,
-                              transition: 'transform .2s ease',
-                              transform: showFilterPopover ? 'rotate(180deg)' : 'none',
-                              opacity: 0.7,
-                            }}
-                          >
-                            expand_more
-                          </span>
-                        </button>
-                      </div>
-
-                      {/* 6. CTA Principal Shimmer */}
-                      <div style={{ padding: '4px' }}>
-                        <button type="submit" className="btn-hero-cta">
-                          <span>{t('landing.ctaExploreSpaces')}</span>
-                          <span className="material-symbols-outlined cta-arrow" style={{ fontSize: 20 }}>arrow_forward</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Tiroir de filtres intégrés dans le dock — Version Premium */}
-                    {showFilterPopover && (
-                      <div className="hero-dock-expandable-filters">
-                        <div className="filter-drawer-header">
-                          <div className="filter-drawer-title-group">
-                            <div className="filter-drawer-icon-box">
-                              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>tune</span>
-                            </div>
-                            <div>
-                              <h6 className="filter-drawer-title">
-                                {(t('landing.filters') || 'Filtres').replace(':', '').trim()} & Équipements inclus
-                              </h6>
-                              <p className="filter-drawer-subtitle">
-                                Cochez les commodités indispensables pour vos séances de travail
-                              </p>
-                            </div>
-                          </div>
-                          <div className="d-flex align-items-center gap-2">
-                            {searchEquipements.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setSearchEquipements([])}
-                                className="btn-filter-reset"
-                                title="Effacer tous les filtres"
-                              >
-                                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>restart_alt</span>
-                                <span>{t('landing.resetFilters') || 'Réinitialiser'}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setShowFilterPopover(false)}
-                              className="btn-filter-close-pill"
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>close</span>
-                              <span>Fermer</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* 1. Filtres rapides : Partenaire Officiel & Budget */}
-                        <div className="mb-4 pb-3" style={{ borderBottom: `1px solid ${dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'}` }}>
-                          <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-                            <button
-                              type="button"
-                              onClick={() => setSearchPartnerOnly(!searchPartnerOnly)}
-                              className={`filter-chip-pill ${searchPartnerOnly ? 'active' : ''}`}
-                              style={{ borderColor: searchPartnerOnly ? '#f95d00' : undefined }}
-                            >
-                              <span className="material-symbols-outlined chip-icon" style={{ color: searchPartnerOnly ? '#f95d00' : '#f59e0b' }}>verified</span>
-                              <span className="chip-label">Partenaires officiels uniquement (Nero & Thirty Three)</span>
-                              {searchPartnerOnly && (
-                                <span className="chip-check-badge">
-                                  <span className="material-symbols-outlined" style={{ fontSize: 13, fontWeight: 900 }}>check</span>
+                    {/* Indicateur de progression 3 étapes */}
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3" style={{ borderBottom: `1px solid ${dark ? 'rgba(255,255,255,0.08)' : 'rgba(16,15,13,0.08)'}` }}>
+                      <div className="d-flex flex-wrap align-items-center gap-2">
+                        {[
+                          { num: 1, label: 'Ville', done: Boolean(selectedCityKey) },
+                          { num: 2, label: 'Coworking', done: Boolean(selectedBookingTenant) },
+                          { num: 3, label: 'Réservation', done: Boolean(selectedBookingTenant) },
+                        ].map((st, idx) => {
+                          const isCurrent =
+                            (st.num === 1 && !selectedCityKey) ||
+                            (st.num === 2 && Boolean(selectedCityKey) && !selectedBookingTenant) ||
+                            (st.num === 3 && Boolean(selectedBookingTenant));
+                          return (
+                            <React.Fragment key={st.num}>
+                              {idx > 0 && (
+                                <span className="material-symbols-outlined" style={{ fontSize: 16, color: dark ? '#6b6761' : '#cbd5e1' }}>
+                                  chevron_right
                                 </span>
                               )}
-                            </button>
-
-                            <div className="d-flex align-items-center gap-2">
-                              <span style={{ fontSize: '.78rem', fontWeight: 700, color: dark ? '#cbd5e1' : '#475569' }}>
-                                Budget max :
-                              </span>
-                              <div className="d-flex align-items-center gap-1">
-                                {[
-                                  { label: 'Tous', val: '' },
-                                  { label: '≤ 10 DT', val: '10' },
-                                  { label: '≤ 25 DT', val: '25' },
-                                  { label: '≤ 50 DT', val: '50' },
-                                ].map((b) => (
-                                  <button
-                                    key={b.label}
-                                    type="button"
-                                    onClick={() => setSearchBudgetMax(searchBudgetMax === b.val ? '' : b.val)}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                                      searchBudgetMax === b.val
-                                        ? 'bg-[#f95d00] text-white shadow-xs'
-                                        : dark
-                                          ? 'bg-white/5 text-slate-300 hover:bg-white/10'
-                                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                  >
-                                    {b.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Capacité minimale rapide */}
-                          <div className="d-flex align-items-center gap-2">
-                            <span style={{ fontSize: '.78rem', fontWeight: 700, color: dark ? '#cbd5e1' : '#475569' }}>
-                              Capacité requise :
-                            </span>
-                            <div className="d-flex flex-wrap align-items-center gap-1">
-                              {[
-                                { label: 'Toutes', val: '' },
-                                { label: '1+ pers', val: '1' },
-                                { label: '4+ pers', val: '4' },
-                                { label: '10+ pers', val: '10' },
-                                { label: '20+ pers', val: '20' },
-                              ].map((c) => (
-                                <button
-                                  key={c.label}
-                                  type="button"
-                                  onClick={() => setSearchCapacite(searchCapacite === c.val ? '' : c.val)}
-                                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                                    searchCapacite === c.val
-                                      ? 'bg-indigo-600 text-white shadow-xs'
-                                      : dark
-                                        ? 'bg-white/5 text-slate-300 hover:bg-white/10'
-                                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  {c.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 2. Grille des commodités & équipements */}
-                        <div className="mb-2">
-                          <label className="d-block mb-2" style={{ fontSize: '.78rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.05em', color: dark ? '#94a3b8' : '#64748b' }}>
-                            Équipements & Commodités indispensables :
-                          </label>
-                          <div className="filter-chips-grid">
-                            {EQUIPMENTS.map((eq) => {
-                              const active = searchEquipements.includes(eq);
-                              const icon = EQUIPMENT_ICONS[eq] || 'check_circle';
-                              return (
-                                <button
-                                  key={eq}
-                                  type="button"
-                                  onClick={() => toggleEquipement(eq)}
-                                  className={`filter-chip-pill ${active ? 'active' : ''}`}
-                                  aria-pressed={active}
-                                >
-                                  <span className="material-symbols-outlined chip-icon">{icon}</span>
-                                  <span className="chip-label">{eq}</span>
-                                  {active ? (
-                                    <span className="chip-check-badge">
-                                      <span className="material-symbols-outlined" style={{ fontSize: 13, fontWeight: 900 }}>check</span>
-                                    </span>
-                                  ) : (
-                                    <span className="chip-plus-badge">
-                                      <span className="material-symbols-outlined" style={{ fontSize: 13, fontWeight: 900 }}>add</span>
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* 3. Ligne de créneau horaire */}
-                        <div className="filter-timeslot-row">
-                          <div className="filter-timeslot-label">
-                            <span className="material-symbols-outlined" style={{ fontSize: 18, color: '#f95d00' }}>schedule</span>
-                            <span>Créneau horaire souhaité (fuseau Tunis) :</span>
-                          </div>
-                          <div className="d-flex align-items-center gap-2">
-                            <div className="filter-time-capsule">
-                              <span style={{ fontSize: '.74rem', color: dark ? '#94a3b8' : '#64748b', fontWeight: 600 }}>De</span>
-                              <input
-                                type="time"
-                                value={searchHeureDebut}
-                                onChange={(e) => setSearchHeureDebut(e.target.value)}
-                                className="filter-time-input"
-                              />
-                            </div>
-                            <span style={{ color: dark ? '#64748b' : '#94a3b8', fontWeight: 700 }}>→</span>
-                            <div className="filter-time-capsule">
-                              <span style={{ fontSize: '.74rem', color: dark ? '#94a3b8' : '#64748b', fontWeight: 600 }}>À</span>
-                              <input
-                                type="time"
-                                value={searchHeureFin}
-                                onChange={(e) => setSearchHeureFin(e.target.value)}
-                                className="filter-time-input"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Pied du tiroir avec actions & compteur en direct */}
-                        <div className="filter-drawer-footer">
-                          <div className="filter-counter-text">
-                            <span className="d-flex align-items-center gap-1.5" style={{ color: '#f95d00', fontWeight: 700 }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>check_circle</span>
-                              <strong>{filteredEspaces.length}</strong> espace{filteredEspaces.length > 1 ? 's' : ''} disponible{filteredEspaces.length > 1 ? 's' : ''}
-                            </span>
-                          </div>
-                          <div className="d-flex align-items-center gap-2">
-                            {activeFiltersCount > 0 && (
                               <button
                                 type="button"
-                                onClick={resetAllFilters}
-                                className="btn-filter-reset"
+                                disabled={st.num === 2 && !selectedCityKey || st.num === 3 && !selectedBookingTenant}
+                                onClick={() => {
+                                  if (st.num === 1) {
+                                    setSelectedCityKey('');
+                                    setSelectedBookingTenant(null);
+                                  } else if (st.num === 2 && selectedCityKey) {
+                                    setSelectedBookingTenant(null);
+                                  }
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '5px 12px',
+                                  borderRadius: 999,
+                                  border: `1.5px solid ${isCurrent ? '#f95d00' : (st.done ? '#10b981' : (dark ? 'rgba(255,255,255,0.12)' : '#e2e8f0'))}`,
+                                  background: isCurrent
+                                    ? '#f95d00'
+                                    : st.done
+                                      ? (dark ? 'rgba(16,185,129,0.15)' : '#ecfdf5')
+                                      : 'transparent',
+                                  color: isCurrent
+                                    ? '#ffffff'
+                                    : st.done
+                                      ? (dark ? '#6ee7b7' : '#047857')
+                                      : (dark ? '#a8a29e' : '#64748b'),
+                                  fontSize: '.76rem',
+                                  fontWeight: 800,
+                                  cursor: (st.num === 1 || (st.num === 2 && selectedCityKey)) ? 'pointer' : 'default',
+                                }}
                               >
-                                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>restart_alt</span>
-                                <span>Réinitialiser tout</span>
+                                <span>{st.done && !isCurrent ? '✓' : st.num}.</span>
+                                <span>{st.label}</span>
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowFilterPopover(false);
-                                const el = document.getElementById('search-results') || document.getElementById('featured');
-                                if (el) el.scrollIntoView({ behavior: 'smooth' });
-                              }}
-                              className="btn-apply-filter"
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>done_all</span>
-                              <span>Voir les {filteredEspaces.length} espaces</span>
-                            </button>
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+
+                      {selectedCityObj && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCityKey('');
+                            setSelectedBookingTenant(null);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            background: 'transparent',
+                            border: 'none',
+                            color: '#f95d00',
+                            fontSize: '.78rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            padding: '4px 6px',
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>arrow_back</span>
+                          <span>Changer de ville ({selectedCityObj.label})</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* ÉTAPE 1 : Sélection dynamique d'une ville disposant d'espaces actifs */}
+                    {!selectedCityKey && (
+                      <div>
+                        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                          <div className="d-flex align-items-center gap-2">
+                            <span className="material-symbols-outlined" style={{ fontSize: 20, color: '#f95d00' }}>location_on</span>
+                            <span className="sora fw-bold" style={{ color: EC.navy, fontSize: '.95rem' }}>
+                              Étape 1 — Choisissez une ville disponible
+                            </span>
                           </div>
+                          {activeCities.length > 6 && (
+                            <input
+                              type="text"
+                              value={citySearchFilter}
+                              onChange={(e) => setCitySearchFilter(e.target.value)}
+                              placeholder="Filtrer une ville..."
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: 10,
+                                border: `1px solid ${EC.outline}`,
+                                background: dark ? 'rgba(255,255,255,0.05)' : '#f8fafc',
+                                color: EC.navy,
+                                fontSize: '.8rem',
+                                outline: 'none',
+                              }}
+                            />
+                          )}
+                        </div>
+
+                        {filteredCityOptions.length === 0 ? (
+                          <div className="text-center py-3" style={{ color: EC.muted, fontSize: '.86rem' }}>
+                            Aucune ville avec des espaces actifs trouvée pour cette recherche.
+                          </div>
+                        ) : (
+                          <div className="d-flex flex-wrap gap-2">
+                            {filteredCityOptions.map((city) => (
+                              <button
+                                key={city.key}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCityKey(city.key);
+                                  setSelectedBookingTenant(null);
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  padding: '10px 16px',
+                                  borderRadius: 14,
+                                  border: `1.5px solid ${EC.outline}`,
+                                  background: dark ? 'rgba(255,255,255,0.04)' : '#ffffff',
+                                  color: EC.navy,
+                                  fontWeight: 700,
+                                  fontSize: '.86rem',
+                                  cursor: 'pointer',
+                                  transition: 'all .18s ease',
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.borderColor = '#f95d00';
+                                  e.currentTarget.style.color = '#f95d00';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.borderColor = EC.outline;
+                                  e.currentTarget.style.color = EC.navy;
+                                }}
+                              >
+                                <span className="material-symbols-outlined" style={{ fontSize: 17, color: '#f95d00' }}>location_city</span>
+                                <span>{city.label}</span>
+                                <span
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: '.72rem',
+                                    fontWeight: 800,
+                                    background: EC.cobaltLight,
+                                    color: '#f95d00',
+                                  }}
+                                >
+                                  {city.coworkings.length} coworking{city.coworkings.length > 1 ? 's' : ''}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ÉTAPE 2 & 3 : Sélection d'un coworking dans la ville → Redirection réservation */}
+                    {selectedCityObj && (
+                      <div>
+                        <div className="d-flex align-items-center gap-2 mb-3">
+                          <span className="material-symbols-outlined" style={{ fontSize: 20, color: '#f95d00' }}>apartment</span>
+                          <span className="sora fw-bold" style={{ color: EC.navy, fontSize: '.95rem' }}>
+                            Étape 2 — Sélectionnez un coworking à {selectedCityObj.label} pour réserver
+                          </span>
+                        </div>
+
+                        <div className="row g-3" style={{ maxHeight: 330, overflowY: 'auto', paddingRight: 2 }}>
+                          {filteredCityCoworkings.map((cw) => {
+                            const rateInfo = minSpaceByTenant.get(cw.id);
+                            const minPrice = rateInfo ? rateInfo.amount : Number(cw.min_tarif_horaire || 0);
+                            const minMode = rateInfo ? rateInfo.mode : (cw.min_tarif_horaire_tax_mode || 'TTC');
+                            const thumb = cw.cover_url || cw.logo_url || '/images/coworking/space-1.jpg';
+                            return (
+                              <div key={cw.id} className="col-12 col-md-6">
+                                <button
+                                  type="button"
+                                  onClick={() => handleReserveTenant(cw)}
+                                  className="w-100 text-start p-2.5 rounded-4 d-flex align-items-center gap-3"
+                                  style={{
+                                    background: dark ? 'rgba(255,255,255,0.04)' : '#ffffff',
+                                    border: `1.5px solid ${EC.outline}`,
+                                    cursor: 'pointer',
+                                    transition: 'all .18s ease',
+                                  }}
+                                  onMouseEnter={(e) => {
+                                    e.currentTarget.style.borderColor = '#f95d00';
+                                    e.currentTarget.style.boxShadow = '0 6px 18px rgba(249,93,0,0.14)';
+                                  }}
+                                  onMouseLeave={(e) => {
+                                    e.currentTarget.style.borderColor = EC.outline;
+                                    e.currentTarget.style.boxShadow = 'none';
+                                  }}
+                                >
+                                  <img
+                                    src={thumb}
+                                    alt={cw.nom}
+                                    style={{
+                                      width: 68,
+                                      height: 68,
+                                      borderRadius: 12,
+                                      objectFit: 'cover',
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div className="d-flex align-items-center gap-1.5 flex-wrap mb-0.5">
+                                      <span className="sora fw-bold text-truncate" style={{ color: EC.navy, fontSize: '.9rem' }}>
+                                        {cw.nom}
+                                      </span>
+                                      {cw.is_featured && (
+                                        <span style={{
+                                          fontSize: '.64rem', fontWeight: 800, padding: '2px 7px',
+                                          borderRadius: 999, background: EC.cobaltLight, color: '#f95d00',
+                                        }}>
+                                          {cw.featured_badge || 'Recommandé'}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-truncate" style={{ color: EC.muted, fontSize: '.76rem' }}>
+                                      {cw.adresse || cw.ville}
+                                    </div>
+                                    <div className="d-flex align-items-center justify-content-between gap-2 mt-1.5">
+                                      <span style={{ color: EC.muted, fontSize: '.74rem', fontWeight: 600 }}>
+                                        {cw.effective_space_count} espace{cw.effective_space_count > 1 ? 's' : ''} actif{cw.effective_space_count > 1 ? 's' : ''}
+                                        {minPrice > 0 ? ` · Dès ${formatDT(minPrice)} ${minMode}/h` : ''}
+                                      </span>
+                                      <span
+                                        className="d-inline-flex align-items-center gap-1"
+                                        style={{ color: '#f95d00', fontSize: '.76rem', fontWeight: 800, flexShrink: 0 }}
+                                      >
+                                        Réserver
+                                        <span className="material-symbols-outlined" style={{ fontSize: 15 }}>arrow_forward</span>
+                                      </span>
+                                    </div>
+                                  </div>
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
-                  </form>
+                  </div>
                 </div>
               )}
 
@@ -2318,7 +2229,7 @@ export default function Landing({ session }) {
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const el = document.getElementById('formations') || document.getElementById('search-results');
+                      const el = document.getElementById('formations');
                       if (el) el.scrollIntoView({ behavior: 'smooth' });
                     }}
                     className="formations-dock-fields"
@@ -2354,6 +2265,9 @@ export default function Landing({ session }) {
                           placeholder="Tunis, Sousse..."
                           className="hero-cell-input"
                         />
+                        <datalist id="deskywork-villes">
+                          {villesDisponibles.map((v) => <option key={v} value={v} />)}
+                        </datalist>
                       </div>
                     </div>
 
@@ -2366,6 +2280,7 @@ export default function Landing({ session }) {
                         <label className="hero-cell-label">{t('landing.date')}</label>
                         <input
                           type="date"
+                          min={getTodayTunisYmd()}
                           value={searchFormationDate}
                           onChange={(e) => setSearchFormationDate(e.target.value)}
                           className="hero-cell-input"
@@ -2512,187 +2427,6 @@ export default function Landing({ session }) {
         </div>
       </section>
 
-      {/* ══ RÉSULTATS RECHERCHE MULTI-CRITÈRES (SI RECHERCHE ACTIVE) ══ */}
-      {(showSearchResults || searchVille || searchType || searchCapacite || searchEquipements.length > 0) && (
-        <section id="search-results" className="py-5" style={{ backgroundColor: EC.bg, borderBottom: `1px solid ${EC.outline}` }}>
-          <div className="container py-2">
-            {/* En-tête des résultats & Filtres actifs */}
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-              <div>
-                <span className="sec-badge">{t('landing.searchResultsBadge')}</span>
-                <h2 className="sora fw-bold mb-1" style={{ color: EC.navy, fontSize: 'clamp(1.4rem,2.4vw,1.9rem)' }}>
-                  {filteredEspaces.length} espace{filteredEspaces.length > 1 ? 's' : ''} trouvé{filteredEspaces.length > 1 ? 's' : ''}
-                </h2>
-                <p style={{ color: EC.muted, fontSize: '.85rem', margin: 0 }}>
-                  Espaces de travail professionnels prêts à réserver chez nos partenaires.
-                </p>
-              </div>
-              {activeFiltersCount > 0 && (
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="d-flex align-items-center gap-1.5"
-                  style={{
-                    background: 'transparent', border: `1.5px solid ${EC.outline}`,
-                    borderRadius: 12, padding: '8px 16px', fontSize: '.82rem', fontWeight: 700, color: '#f95d00', cursor: 'pointer',
-                  }}
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>restart_alt</span>
-                  <span>Réinitialiser les filtres ({activeFiltersCount})</span>
-                </button>
-              )}
-            </div>
-
-            {/* Barre de badges / pills de filtres actifs */}
-            {activeFiltersCount > 0 && (
-              <div className="d-flex flex-wrap align-items-center gap-2 mb-4 p-3 rounded-2xl" style={{ background: dark ? 'rgba(255,255,255,0.04)' : '#f1f5f9' }}>
-                <span style={{ fontSize: '.76rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.05em', color: EC.muted, marginRight: 4 }}>
-                  Filtres actifs :
-                </span>
-                {searchVille && (
-                  <span className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff', border: '1px solid #e2e8f0', color: '#0f172a' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>location_on</span>
-                    {searchVille}
-                    <button type="button" onClick={() => setSearchVille('')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#94a3b8' }}>✕</button>
-                  </span>
-                )}
-                {searchType && (
-                  <span className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff', border: '1px solid #e2e8f0', color: '#0f172a' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>category</span>
-                    {SPACE_TYPE_LABELS[searchType] || searchType}
-                    <button type="button" onClick={() => setSearchType('')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#94a3b8' }}>✕</button>
-                  </span>
-                )}
-                {searchPartnerOnly && (
-                  <span className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#ea580c' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>verified</span>
-                    Partenaires officiels (Nero & Thirty Three)
-                    <button type="button" onClick={() => setSearchPartnerOnly(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#ea580c' }}>✕</button>
-                  </span>
-                )}
-                {searchBudgetMax && (
-                  <span className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff', border: '1px solid #e2e8f0', color: '#0f172a' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>payments</span>
-                    Max {searchBudgetMax} DT/h
-                    <button type="button" onClick={() => setSearchBudgetMax('')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#94a3b8' }}>✕</button>
-                  </span>
-                )}
-                {searchCapacite && (
-                  <span className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff', border: '1px solid #e2e8f0', color: '#0f172a' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>group</span>
-                    {searchCapacite}+ pers
-                    <button type="button" onClick={() => setSearchCapacite('')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#94a3b8' }}>✕</button>
-                  </span>
-                )}
-                {searchEquipements.map((eq) => (
-                  <span key={eq} className="d-inline-flex align-items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: '#fff', border: '1px solid #e2e8f0', color: '#0f172a' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#f95d00' }}>{EQUIPMENT_ICONS[eq] || 'check'}</span>
-                    {eq}
-                    <button type="button" onClick={() => toggleEquipement(eq)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2, color: '#94a3b8' }}>✕</button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Onglets segmentés rapides de type d'espace */}
-            <div className="d-flex flex-wrap gap-2 mb-4">
-              {[
-                { label: 'Tous les espaces', val: '', icon: 'apps' },
-                { label: 'Open Space', val: 'open_space', icon: 'chair' },
-                { label: 'Bureaux Privés', val: 'private_office', icon: 'meeting_room' },
-                { label: 'Salles de Réunion', val: 'meeting_room', icon: 'groups' },
-                { label: 'Salles de Formation', val: 'training_room', icon: 'school' },
-                { label: 'Événements', val: 'event_space', icon: 'celebration' },
-              ].map((tab) => {
-                const isAct = searchType === tab.val;
-                return (
-                  <button
-                    key={tab.label}
-                    type="button"
-                    onClick={() => setSearchType(isAct && tab.val !== '' ? '' : tab.val)}
-                    className="d-flex align-items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all"
-                    style={{
-                      backgroundColor: isAct ? '#f95d00' : dark ? 'rgba(255,255,255,0.06)' : '#ffffff',
-                      color: isAct ? '#ffffff' : EC.navy,
-                      border: `1.5px solid ${isAct ? '#f95d00' : EC.outline}`,
-                      cursor: 'pointer',
-                      boxShadow: isAct ? '0 4px 14px rgba(249,93,0,0.25)' : undefined,
-                    }}
-                  >
-                    <span className="material-symbols-outlined" style={{ fontSize: 16 }}>{tab.icon}</span>
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {filteredEspaces.length === 0 ? (
-              <div className="text-center p-5" style={{ backgroundColor: EC.cardBg, borderRadius: 20, border: `1px solid ${EC.outline}` }}>
-                <p style={{ color: EC.muted, margin: 0 }}>{t('landing.noResults')}</p>
-              </div>
-            ) : (
-              <div className="row g-4">
-                {filteredEspaces.slice(0, 9).map((esp) => {
-                  const img = esp.photo_url || (Array.isArray(esp.photos_urls) && esp.photos_urls[0]) || esp.tenants?.cover_url || esp.tenants?.logo_url || '/images/coworking/space-1.jpg';
-                  return (
-                    <div key={esp.id} className="col-md-6 col-lg-4">
-                      <div style={{ backgroundColor: EC.cardBg, borderRadius: 20, overflow: 'hidden', border: `1.5px solid ${EC.outline}`, height: '100%', display: 'flex', flexDirection: 'column' }}>
-                        <Link to={buildSearchBookingLink(esp)} className="d-block cursor-pointer overflow-hidden" title={`Réserver ${esp.nom}`}>
-                          <img src={img} alt={esp.nom} style={{ height: 170, width: '100%', objectFit: 'cover', display: 'block', transition: 'transform .3s ease' }} className="hover-scale" loading="lazy" />
-                        </Link>
-                        <div style={{ padding: '1.25rem', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                          <div className="d-flex justify-content-between align-items-center mb-2">
-                            <div className="d-flex align-items-center gap-1.5">
-                              <span style={{ fontSize: '.7rem', fontWeight: 800, textTransform: 'uppercase', padding: '4px 10px', borderRadius: 999, background: EC.cobaltLight, color: dark ? '#ffb599' : '#100f0d' }}>
-                                {SPACE_TYPE_LABELS[esp.type] || esp.type}
-                              </span>
-                              {/nero|thirty\s*three/i.test(esp.tenants?.nom || '') && (
-                                <span style={{ fontSize: '.65rem', fontWeight: 800, padding: '3px 8px', borderRadius: 999, background: '#fff7ed', color: '#ea580c', border: '1px solid #fdba74' }}>
-                                  ★ Partenaire
-                                </span>
-                              )}
-                            </div>
-                            <span className="sora fw-bold" style={{ color: EC.cobalt, fontSize: '.95rem' }}>
-                              {formatDT(esp.tarif_horaire)} {t('landing.perHour')}
-                            </span>
-                          </div>
-                          <h4 className="sora fw-bold mb-1" style={{ color: EC.navy, fontSize: '1.05rem' }}>
-                            <Link to={buildSearchBookingLink(esp)} style={{ color: 'inherit', textDecoration: 'none' }} className="hover:underline">
-                              {esp.nom}
-                            </Link>
-                          </h4>
-                          <p style={{ color: EC.muted, fontSize: '.82rem', marginBottom: '0.75rem' }}>
-                            {esp.tenants?.nom || 'Établissement'} {esp.tenants?.ville ? `· ${esp.tenants.ville}` : ''} · {t('landing.capacityPers', { count: esp.capacite })}
-                          </p>
-                          <div className="mt-auto d-flex gap-2">
-                            <Link
-                              to={buildSearchBookingLink(esp)}
-                              className="btn flex-grow-1"
-                              style={{ backgroundColor: EC.cobalt, color: '#fff', borderRadius: 10, padding: '9px 12px', fontWeight: 700, fontSize: '.84rem', textDecoration: 'none', textAlign: 'center' }}
-                            >
-                              {t('landing.bookBtn')}
-                            </Link>
-                            {esp.tenant_id && (
-                              <Link
-                                to={`/coworking/${esp.tenant_id}`}
-                                className="btn"
-                                style={{ border: `1.5px solid ${EC.outline}`, color: EC.navy, borderRadius: 10, padding: '9px 12px', fontWeight: 600, fontSize: '.84rem', textDecoration: 'none' }}
-                              >
-                                {t('landing.viewCardBtn')}
-                              </Link>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
       {/* ══════════════════════════════════════════════════════════════════════
           SECTION 2 — À PROPOS (#about / #avantages)
       ══════════════════════════════════════════════════════════════════════ */}
@@ -2837,11 +2571,11 @@ export default function Landing({ session }) {
                       <div className="d-flex flex-wrap gap-2 pt-2" style={{ marginTop: 'auto' }} onClick={(e) => e.stopPropagation()}>
                         <Link
                           to={`/coworking/${tenant.id}`}
-                          className="btn d-inline-flex align-items-center justify-content-center gap-2 flex-1"
+                          className="btn d-inline-flex align-items-center justify-content-center gap-2"
                           style={{
                             backgroundColor: '#ffffff', color: '#100f0d',
-                            borderRadius: 12, padding: '11px 18px', fontWeight: 800,
-                            border: 'none', fontSize: '.88rem', transition: 'all .2s',
+                            borderRadius: 12, padding: '11px 16px', fontWeight: 800,
+                            border: 'none', fontSize: '.86rem', transition: 'all .2s',
                             boxShadow: '0 4px 12px rgba(255,255,255,0.15)',
                           }}
                         >
@@ -2849,35 +2583,41 @@ export default function Landing({ session }) {
                           {t('landing.viewEstablishment')}
                         </Link>
 
-                        {tenant.has_promo ? (
+                        {tenant.has_promo && (
                           <button
+                            type="button"
                             onClick={() => setPromoTenant(tenant)}
-                            className="btn d-inline-flex align-items-center justify-content-center gap-2"
+                            className="btn d-inline-flex align-items-center justify-content-center gap-1.5"
                             style={{
-                              background: 'linear-gradient(135deg,#f95d00,#ff8a3d)',
-                              color: '#ffffff', border: 'none', borderRadius: 12,
-                              padding: '11px 18px', fontWeight: 800, fontSize: '.88rem',
-                              cursor: 'pointer', boxShadow: '0 4px 14px rgba(249,93,0,.4)',
+                              background: 'rgba(249,93,0,0.16)',
+                              color: '#ffb599',
+                              border: '1px solid rgba(249,93,0,0.55)',
+                              borderRadius: 12,
+                              padding: '11px 14px',
+                              fontWeight: 800,
+                              fontSize: '.84rem',
+                              cursor: 'pointer',
                             }}
                           >
-                            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>local_offer</span>
+                            <span className="material-symbols-outlined" style={{ fontSize: 17 }}>local_offer</span>
                             {t('landing.promotionsBtn')}
                           </button>
-                        ) : (
-                          <Link
-                            to={`/coworking/${tenant.id}`}
-                            className="btn d-inline-flex align-items-center justify-content-center gap-2 flex-1"
-                            style={{
-                              backgroundColor: '#f95d00', color: '#ffffff',
-                              borderRadius: 12, padding: '11px 18px', fontWeight: 800,
-                              fontSize: '.88rem', border: 'none',
-                              boxShadow: '0 4px 14px rgba(249,93,0,0.35)',
-                            }}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: 18 }}>event_available</span>
-                            {t('landing.bookEstablishment')}
-                          </Link>
                         )}
+
+                        <Link
+                          to={getBookingUrlForTenant(tenant.id)}
+                          onClick={() => trackTenantAction(tenant.id, 'booking')}
+                          className="btn d-inline-flex align-items-center justify-content-center gap-2 flex-1"
+                          style={{
+                            backgroundColor: '#f95d00', color: '#ffffff',
+                            borderRadius: 12, padding: '11px 18px', fontWeight: 800,
+                            fontSize: '.88rem', border: 'none',
+                            boxShadow: '0 4px 14px rgba(249,93,0,0.35)',
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>event_available</span>
+                          {t('landing.bookEstablishment')}
+                        </Link>
                       </div>
                     </div>
                   </div>
@@ -2885,49 +2625,6 @@ export default function Landing({ session }) {
               ))}
             </div>
           )}
-        </div>
-      </section>
-
-      {/* ══ TYPOLOGIES D'ESPACES (7 TYPES OFFICIELS CDC v3.0) ══ */}
-      <section className="py-5" style={{ backgroundColor: EC.bg, transition: 'background .3s ease' }}>
-        <div className="container py-3">
-          <div className="text-center mb-4">
-            <span className="sec-badge">7 Typologies Officielles</span>
-            <h2 className="sora fw-bold mb-2" style={{ color: EC.navy, fontSize: 'clamp(1.6rem,2.6vw,2.1rem)' }}>
-              Des espaces adaptés à chaque usage
-            </h2>
-          </div>
-          <div className="row g-3 justify-content-center">
-            {SPACE_TYPES.map((st) => (
-              <div key={st.value} className="col-6 col-md-4 col-lg-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchType(st.value);
-                    setShowSearchResults(true);
-                    const el = document.getElementById('search-results') || document.getElementById('search');
-                    if (el) el.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="w-100 text-start p-3 rounded-4 transition-all"
-                  style={{
-                    backgroundColor: searchType === st.value ? EC.cobaltLight : EC.cardBg,
-                    border: searchType === st.value ? `2px solid ${EC.cobalt}` : `1.5px solid ${EC.outline}`,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div className="d-flex align-items-center gap-2 mb-1">
-                    <span className="material-symbols-outlined" style={{ color: EC.cobalt, fontSize: 22 }}>{st.icon}</span>
-                    <span className="sora fw-bold" style={{ color: EC.navy, fontSize: '.9rem' }}>
-                      {lang === 'en' ? (st.labelEn || st.label) : st.label}
-                    </span>
-                  </div>
-                  <p className="mb-0 text-truncate" style={{ color: EC.muted, fontSize: '.76rem' }}>
-                    {st.desc}
-                  </p>
-                </button>
-              </div>
-            ))}
-          </div>
         </div>
       </section>
 
@@ -2994,13 +2691,12 @@ export default function Landing({ session }) {
                 onPlanChange={setInspectedLandingPack}
                 continueLabel={
                   inspectedLandingPack === 'premium_custom'
-                    ? 'Ouvrir le simulateur juste en dessous ↓'
+                    ? 'Configurer mon pack sur mesure →'
                     : `Démarrer avec le Pack ${PLANS[inspectedLandingPack]?.name} →`
                 }
                 onContinue={() => {
                   if (inspectedLandingPack === 'premium_custom') {
-                    const el = document.getElementById('premium-simulator');
-                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    navigate('/espaces-partenaires?pack=premium_custom');
                   } else {
                     navigate(`/espaces-partenaires?pack=${inspectedLandingPack}&cycle=${pricingCycle}`);
                   }
@@ -3017,11 +2713,6 @@ export default function Landing({ session }) {
               />
             </div>
           )}
-
-          {/* Simulateur interactif Pack Premium Sur Devis / À la Carte */}
-          <div id="premium-simulator" className="mt-5 pt-3" style={{ scrollMarginTop: 96 }}>
-            <PremiumQuoteSimulator mode="public" />
-          </div>
         </div>
       </section>
 
@@ -3126,29 +2817,51 @@ export default function Landing({ session }) {
                     <span className="partner-tag">{t('landing.neroTag3')}</span>
                   </div>
 
-                  <Link
-                    to="/coworking/nero-coworking"
-                    className="btn-discover-partner"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 8,
-                      width: '100%',
-                      padding: '12px 20px',
-                      borderRadius: 14,
-                      background: 'linear-gradient(135deg, #f95d00 0%, #ea580c 100%)',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: '.92rem',
-                      textDecoration: 'none',
-                      boxShadow: '0 8px 20px rgba(249,93,0,0.22)',
-                      transition: 'transform .2s ease, box-shadow .2s ease',
-                    }}
-                  >
-                    <span>{t('landing.discoverSpace')}</span>
-                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_forward</span>
-                  </Link>
+                  <div className="d-flex flex-wrap gap-2">
+                    <Link
+                      to={getBookingUrlForTenant(
+                        tenants.find((x) => x.slug === 'nero-coworking' || /nero/i.test(x.nom || ''))?.id || 'a1111111-1111-4111-8111-111111111111'
+                      )}
+                      className="btn-discover-partner flex-1"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        padding: '12px 18px',
+                        borderRadius: 14,
+                        background: 'linear-gradient(135deg, #f95d00 0%, #ea580c 100%)',
+                        color: '#ffffff',
+                        fontWeight: 700,
+                        fontSize: '.92rem',
+                        textDecoration: 'none',
+                        boxShadow: '0 8px 20px rgba(249,93,0,0.22)',
+                        transition: 'transform .2s ease, box-shadow .2s ease',
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>event_available</span>
+                      <span>{t('landing.bookEstablishment')}</span>
+                    </Link>
+                    <Link
+                      to="/coworking/nero-coworking"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        padding: '12px 16px',
+                        borderRadius: 14,
+                        border: `1.5px solid ${EC.outline}`,
+                        color: EC.navy,
+                        fontWeight: 700,
+                        fontSize: '.86rem',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <span>{t('landing.discoverSpace')}</span>
+                      <span className="material-symbols-outlined" style={{ fontSize: 17 }}>arrow_forward</span>
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3236,29 +2949,51 @@ export default function Landing({ session }) {
                     <span className="partner-tag">{t('landing.thirtyTag3')}</span>
                   </div>
 
-                  <Link
-                    to="/coworking/thirty-three-space"
-                    className="btn-discover-partner"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 8,
-                      width: '100%',
-                      padding: '12px 20px',
-                      borderRadius: 14,
-                      background: 'linear-gradient(135deg, #f95d00 0%, #ea580c 100%)',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: '.92rem',
-                      textDecoration: 'none',
-                      boxShadow: '0 8px 20px rgba(249,93,0,0.22)',
-                      transition: 'transform .2s ease, box-shadow .2s ease',
-                    }}
-                  >
-                    <span>{t('landing.discoverSpace')}</span>
-                    <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_forward</span>
-                  </Link>
+                  <div className="d-flex flex-wrap gap-2">
+                    <Link
+                      to={getBookingUrlForTenant(
+                        tenants.find((x) => x.slug === 'thirty-three-space' || /thirty\s*three/i.test(x.nom || ''))?.id || 'a3333333-3333-4333-8333-333333333333'
+                      )}
+                      className="btn-discover-partner flex-1"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        padding: '12px 18px',
+                        borderRadius: 14,
+                        background: 'linear-gradient(135deg, #f95d00 0%, #ea580c 100%)',
+                        color: '#ffffff',
+                        fontWeight: 700,
+                        fontSize: '.92rem',
+                        textDecoration: 'none',
+                        boxShadow: '0 8px 20px rgba(249,93,0,0.22)',
+                        transition: 'transform .2s ease, box-shadow .2s ease',
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>event_available</span>
+                      <span>{t('landing.bookEstablishment')}</span>
+                    </Link>
+                    <Link
+                      to="/coworking/thirty-three-space"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        padding: '12px 16px',
+                        borderRadius: 14,
+                        border: `1.5px solid ${EC.outline}`,
+                        color: EC.navy,
+                        fontWeight: 700,
+                        fontSize: '.86rem',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <span>{t('landing.discoverSpace')}</span>
+                      <span className="material-symbols-outlined" style={{ fontSize: 17 }}>arrow_forward</span>
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3853,7 +3588,12 @@ export default function Landing({ session }) {
 
       {/* ══ MODALE PROMOS ══ */}
       {promoTenant && (
-        <PromoModal tenant={promoTenant} onClose={() => setPromoTenant(null)} dark={dark} />
+        <PromoModal
+          tenant={promoTenant}
+          bookingUrl={getBookingUrlForTenant(promoTenant.id)}
+          onClose={() => setPromoTenant(null)}
+          dark={dark}
+        />
       )}
     </>
   );

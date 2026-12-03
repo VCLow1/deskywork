@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import PortalLayout from '../components/layout/PortalLayout';
 import { useSessionUser } from '../hooks/useSessionUser';
 import { subscriptionApi, memberApi, tenantAdminApi } from '../services/api';
-import { formatDateDMY } from '../utils/format';
+import { formatDateDMY, getTodayTunisYmd } from '../utils/format';
 import Money from '../components/common/Money';
 
 const STATUS_TABS = [
@@ -83,8 +83,8 @@ export default function AdminSubscriptions({ session }) {
   const [form, setForm] = useState({
     user_id: '',
     type: 'mensuel',
-    date_debut: new Date().toISOString().slice(0, 10),
-    date_fin: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    date_debut: getTodayTunisYmd(),
+    date_fin: getTodayTunisYmd(Date.now() + 30 * 86400000),
     quota_type: 'illimite',
     quota_total: '',
     unite_id: '',
@@ -514,11 +514,11 @@ export default function AdminSubscriptions({ session }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-on-surface-variant mb-1">Début</label>
-                  <input type="date" required value={form.date_debut} onChange={(e) => setForm((f) => ({ ...f, date_debut: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-outline-variant/30 text-sm" />
+                  <input type="date" required min={getTodayTunisYmd()} value={form.date_debut} onChange={(e) => setForm((f) => ({ ...f, date_debut: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-outline-variant/30 text-sm" />
                 </div>
                 <div>
                   <label className="block text-xs font-bold uppercase text-on-surface-variant mb-1">Fin</label>
-                  <input type="date" required value={form.date_fin} onChange={(e) => setForm((f) => ({ ...f, date_fin: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-outline-variant/30 text-sm" />
+                  <input type="date" required min={form.date_debut || getTodayTunisYmd()} value={form.date_fin} onChange={(e) => setForm((f) => ({ ...f, date_fin: e.target.value }))} className="w-full px-3 py-2 rounded-xl border border-outline-variant/30 text-sm" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">

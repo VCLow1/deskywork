@@ -46,26 +46,40 @@ async function getPricing(req, res) {
       || 'standard';
     const today = todayISO();
     const typeEspace = normalizeTypeEspace(req.query.type_espace);
+    const tid = req.query.tenant_id || req.tenantId || null;
 
-    let q = supabaseAdmin
-      .from('tarifs_abonnements')
-      .select('*')
-      .eq('plan_tarifaire', plan)
-      .eq('actif', true)
-      .lte('date_debut', today);
-    if (req.tenantId) q = q.eq('tenant_id', req.tenantId);
-    if (typeEspace) {
-      q = q.or(`type_espace.is.null,type_espace.eq.${typeEspace}`);
-    }
-    const { data, error } = await q.order('date_debut', { ascending: false });
+    const queryTenantTarifs = async (targetPlan) => {
+      if (!tid) return [];
+      let q = supabaseAdmin
+        .from('tarifs_abonnements')
+        .select('*')
+        .eq('tenant_id', tid)
+        .eq('plan_tarifaire', targetPlan)
+        .eq('actif', true)
+        .lte('date_debut', today);
+      if (typeEspace) {
+        q = q.or(`type_espace.is.null,type_espace.eq.${typeEspace}`);
+      }
+      const { data, error } = await q.order('date_debut', { ascending: false });
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    };
 
-    const archIds = await getTenantArchivedList(req.tenantId, 'archived_pricing');
+    const archIds = await getTenantArchivedList(tid, 'archived_pricing');
     let rawTarifs = [];
-    if (!error && data && data.length > 0) {
-      rawTarifs = data.filter((t) => !t.archived_at && !archIds.has(t.id) && (!t.date_fin || t.date_fin >= today));
+    if (tid) {
+      const exactRows = await queryTenantTarifs(plan);
+      rawTarifs = exactRows.filter((t) => !t.archived_at && !archIds.has(t.id) && (!t.date_fin || t.date_fin >= today));
+      if (rawTarifs.length === 0 && plan !== 'standard') {
+        const stdRows = await queryTenantTarifs('standard');
+        rawTarifs = stdRows.filter((t) => !t.archived_at && !archIds.has(t.id) && (!t.date_fin || t.date_fin >= today));
+      }
     }
     if (rawTarifs.length === 0) {
       rawTarifs = DEFAULT_TARIFS.filter((t) => t.plan_tarifaire === plan);
+      if (rawTarifs.length === 0 && plan !== 'standard') {
+        rawTarifs = DEFAULT_TARIFS.filter((t) => t.plan_tarifaire === 'standard');
+      }
     }
 
     // Dédupliquer par (type_abonnement, type_espace) pour garantir 1 seule carte par formule
@@ -330,7 +344,7 @@ async function validatePromoCode(req, res) {
       return res.status(404).json({ valid: false, error: 'Tarif introuvable pour cet abonnement.' });
     }
 
-    const prixInitial = Number(tarif.prix);
+    const prixInitial = Number(tarif.prix_ht ?? tarif.prix ?? 0);
     const { prixFinal, reduction } = applyPromoDiscount(prixInitial, promo);
 
     res.json({

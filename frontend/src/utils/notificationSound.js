@@ -153,3 +153,4 @@ export function showBrowserNotification(notification, onClick) {
     // ignore browser notification failures
   }
 }
+

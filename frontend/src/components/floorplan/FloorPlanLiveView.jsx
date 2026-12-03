@@ -451,8 +451,8 @@ export default function FloorPlanLiveView({ onToast, onError }) {
                     return (
                       <div
                         className={`p-3.5 rounded-xl border text-center ${t.isOvertime
-                            ? 'bg-orange-500/15 border-orange-500/40 text-orange-700 dark:text-orange-200'
-                            : 'bg-slate-500/10 border-outline-variant/20'
+                          ? 'bg-orange-500/15 border-orange-500/40 text-orange-700 dark:text-orange-200'
+                          : 'bg-slate-500/10 border-outline-variant/20'
                           }`}
                       >
                         <p className="text-[10px] font-bold uppercase tracking-wider opacity-75">

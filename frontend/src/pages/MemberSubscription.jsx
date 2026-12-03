@@ -4,7 +4,7 @@ import { supabase } from '../supabaseClient';
 import { memberApi, pricingApi, subscriptionApi } from '../services/api';
 import PortalLayout from '../components/layout/PortalLayout';
 import Money from '../components/common/Money';
-import { formatDateDMY } from '../utils/format';
+import { formatDateDMY, getTodayTunisYmd } from '../utils/format';
 
 const SUBSCRIPTION_LABELS = {
   day_pass: 'Pass journée',
@@ -49,6 +49,7 @@ export default function MemberSubscription({ session }) {
   const [tarifs, setTarifs] = useState([]);
   const [activeSub, setActiveSub] = useState(null);
   const [pendingRequest, setPendingRequest] = useState(null);
+  const [mySubscriptions, setMySubscriptions] = useState([]);
   const [history, setHistory] = useState([]);
 
   // Champ global unique "Code promo"
@@ -84,6 +85,7 @@ export default function MemberSubscription({ session }) {
       setTarifs(pricingRes.tarifs || []);
       setActiveSub(activeRes.subscription || null);
       const mine = mineRes.subscriptions || [];
+      setMySubscriptions(mine);
       setPendingRequest(mine.find((s) => s.statut === 'en_attente_paiement') || null);
       setHistory(histRes.history || []);
     } catch (e) {
@@ -129,7 +131,7 @@ export default function MemberSubscription({ session }) {
     setPromoError('');
   };
 
-  const handleSubscribe = async ({ type, isRenewal = false }) => {
+  const handleSubscribe = async ({ type, typeEspace = null, isRenewal = false }) => {
     setSubscribing(true);
     setModalError('');
     setError('');
@@ -137,6 +139,7 @@ export default function MemberSubscription({ session }) {
     try {
       const res = await subscriptionApi.selfSubscribe({
         type,
+        ...(typeEspace ? { type_espace: typeEspace } : {}),
         code_promo: promoResult?.valid ? promoCode.trim() : undefined,
         renouvellement_auto: false,
         is_renewal: isRenewal,
@@ -187,8 +190,11 @@ export default function MemberSubscription({ session }) {
   };
 
   const openRenewModal = () => {
-    if (!activeSub) return;
-    const matchedTarif = tarifs.find((t) => t.type_abonnement === activeSub.type) || tarifs[0];
+    if (!activeSub || activeSub.type === 'bureau_prive') return;
+    const matchedTarif =
+      tarifs.find((t) => t.type_abonnement === activeSub.type && (!activeSub.type_espace || !t.type_espace || t.type_espace === activeSub.type_espace))
+      || tarifs.find((t) => t.type_abonnement === activeSub.type)
+      || tarifs[0];
     if (!matchedTarif) return;
     const baseHT = Number(matchedTarif.prix_ht ?? 0);
     const tva = Number(matchedTarif.tva_pct ?? 19);
@@ -197,6 +203,7 @@ export default function MemberSubscription({ session }) {
     setModalError('');
     setConfirmModal({
       type: matchedTarif.type_abonnement,
+      typeEspace: matchedTarif.type_espace || activeSub.type_espace || null,
       label: SUBSCRIPTION_LABELS[matchedTarif.type_abonnement] || matchedTarif.label,
       prixHT: finalHT,
       prixTTC: finalTTC,
@@ -205,6 +212,20 @@ export default function MemberSubscription({ session }) {
     });
   };
 
+  const todayTunis = getTodayTunisYmd();
+  const upcomingRenewal = useMemo(
+    () => mySubscriptions.find((s) => ['active', 'actif'].includes(s.statut) && s.date_debut > todayTunis && s.id !== activeSub?.id) || null,
+    [mySubscriptions, todayTunis, activeSub?.id]
+  );
+  const lastRefused = useMemo(
+    () => mySubscriptions.find((s) => s.statut === 'refuse') || null,
+    [mySubscriptions]
+  );
+  const suspendedSub = useMemo(
+    () => (!activeSub ? (mySubscriptions.find((s) => s.statut === 'suspended') || null) : null),
+    [mySubscriptions, activeSub]
+  );
+
   const activeQuotaPct = useMemo(() => {
     if (!activeSub || !activeSub.quota_total || activeSub.quota_type === 'illimite') return 0;
     return Math.min(100, Math.round((Number(activeSub.quota_consomme || 0) / Number(activeSub.quota_total)) * 100));
@@ -212,7 +233,9 @@ export default function MemberSubscription({ session }) {
 
   const activeDaysLeft = useMemo(() => {
     if (!activeSub?.date_fin) return 0;
-    return Math.max(0, Math.ceil((new Date(activeSub.date_fin).getTime() - Date.now()) / 86400000));
+    const endOfDayMs = new Date(`${String(activeSub.date_fin).slice(0, 10)}T23:59:59+01:00`).getTime();
+    if (!Number.isFinite(endOfDayMs)) return 0;
+    return Math.max(0, Math.ceil((endOfDayMs - Date.now()) / 86400000));
   }, [activeSub]);
 
   const handleLogout = async () => { await supabase.auth.signOut(); navigate('/'); };
@@ -331,15 +354,25 @@ export default function MemberSubscription({ session }) {
               </div>
 
               <div className="flex flex-wrap gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={openRenewModal}
-                  disabled={Boolean(pendingRequest)}
-                  style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
-                  className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold hover:opacity-95 disabled:opacity-50"
-                >
-                  Renouveler
-                </button>
+                {activeSub.type === 'bureau_prive' ? (
+                  <Link
+                    to="/dashboard/messages"
+                    style={{ backgroundColor: '#f95d00', color: '#ffffff', textDecoration: 'none' }}
+                    className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold hover:opacity-95"
+                  >
+                    Contacter l&apos;établissement pour renouveler
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openRenewModal}
+                    disabled={Boolean(pendingRequest) || Boolean(upcomingRenewal)}
+                    style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
+                    className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold hover:opacity-95 disabled:opacity-50"
+                  >
+                    {upcomingRenewal ? 'Renouvellement planifié' : 'Renouveler'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowResiliateModal(true)}
@@ -349,6 +382,44 @@ export default function MemberSubscription({ session }) {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Renouvellement approuvé à venir */}
+        {upcomingRenewal && (
+          <div className="rounded-3xl border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">Renouvellement planifié</p>
+              <p className="text-sm font-bold text-primary dark:text-white">
+                {SUBSCRIPTION_LABELS[upcomingRenewal.type] || upcomingRenewal.type} — actif du {formatDateDMY(upcomingRenewal.date_debut)} au {formatDateDMY(upcomingRenewal.date_fin)}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Abonnement suspendu (avec motif) */}
+        {suspendedSub && (
+          <div className="rounded-3xl border border-orange-200 bg-orange-50 dark:bg-orange-950/30 p-4 sm:p-5 space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wider text-orange-800">Abonnement suspendu</p>
+            <p className="text-sm font-bold text-primary dark:text-white">
+              {SUBSCRIPTION_LABELS[suspendedSub.type] || suspendedSub.type} ({formatDateDMY(suspendedSub.date_debut)} → {formatDateDMY(suspendedSub.date_fin)})
+            </p>
+            {suspendedSub.motif_suspension && (
+              <p className="text-xs text-orange-900">Motif : {suspendedSub.motif_suspension}</p>
+            )}
+          </div>
+        )}
+
+        {/* Dernière demande refusée (avec motif) */}
+        {!pendingRequest && lastRefused && (
+          <div className="rounded-3xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 p-4 sm:p-5 space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wider text-rose-700">Demande d&apos;abonnement refusée</p>
+            <p className="text-sm font-bold text-primary dark:text-white">
+              {SUBSCRIPTION_LABELS[lastRefused.type] || lastRefused.type} ({formatDateDMY(lastRefused.created_at)})
+            </p>
+            {lastRefused.motif_refus && (
+              <p className="text-xs text-rose-800">Motif : {lastRefused.motif_refus}</p>
+            )}
           </div>
         )}
 
@@ -410,7 +481,8 @@ export default function MemberSubscription({ session }) {
                 const finalHT = computeLocalPromoPreview(baseHT, promoResult);
                 const finalTTC = Math.round(finalHT * (1 + tvaPct / 100) * 1000) / 1000;
                 const hasDiscount = promoResult?.valid && finalTTC < baseTTC;
-                const blockedByActiveOrPending = Boolean(pendingRequest) || (Boolean(activeSub) && activeSub.statut === 'active');
+                const isRenewalEligible = Boolean(activeSub && activeSub.statut === 'a_renouveler' && activeSub.type !== 'bureau_prive' && !pendingRequest && !upcomingRenewal);
+                const blockedByActiveOrPending = Boolean(pendingRequest) || Boolean(upcomingRenewal) || (Boolean(activeSub) && activeSub.statut !== 'a_renouveler');
 
                 return (
                   <div
@@ -467,25 +539,44 @@ export default function MemberSubscription({ session }) {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalError('');
-                          setConfirmModal({
-                            type: tarif.type_abonnement,
-                            label: SUBSCRIPTION_LABELS[tarif.type_abonnement] || tarif.label,
-                            prixHT: finalHT,
-                            prixTTC: finalTTC,
-                            tvaPct,
-                            isRenewal: false,
-                          });
-                        }}
-                        disabled={blockedByActiveOrPending}
-                        style={!blockedByActiveOrPending ? { backgroundColor: '#f95d00', color: '#ffffff' } : undefined}
-                        className="w-full py-2.5 rounded-xl text-sm font-bold transition disabled:opacity-40 disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer"
-                      >
-                        {pendingRequest ? 'Demande en cours' : activeSub ? 'Abonnement actif' : 'Souscrire'}
-                      </button>
+                      {tarif.type_abonnement === 'bureau_prive' ? (
+                        <Link
+                          to="/dashboard/messages"
+                          className="block w-full py-2.5 rounded-xl text-sm font-bold text-center border border-[#f95d00] text-[#f95d00] hover:bg-[#fff4ed] transition"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          Contacter l&apos;établissement
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError('');
+                            setConfirmModal({
+                              type: tarif.type_abonnement,
+                              typeEspace: tarif.type_espace || null,
+                              label: SUBSCRIPTION_LABELS[tarif.type_abonnement] || tarif.label,
+                              prixHT: finalHT,
+                              prixTTC: finalTTC,
+                              tvaPct,
+                              isRenewal: isRenewalEligible,
+                            });
+                          }}
+                          disabled={blockedByActiveOrPending}
+                          style={!blockedByActiveOrPending ? { backgroundColor: '#f95d00', color: '#ffffff' } : undefined}
+                          className="w-full py-2.5 rounded-xl text-sm font-bold transition disabled:opacity-40 disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer"
+                        >
+                          {pendingRequest
+                            ? 'Demande en cours'
+                            : upcomingRenewal
+                              ? 'Renouvellement planifié'
+                              : isRenewalEligible
+                                ? 'Renouveler'
+                                : activeSub
+                                  ? 'Abonnement actif'
+                                  : 'Souscrire'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -493,6 +584,55 @@ export default function MemberSubscription({ session }) {
             </div>
           )}
         </section>
+
+        {/* Historique de mes abonnements */}
+        {mySubscriptions.length > 0 && (
+          <section className="bg-white dark:bg-[#1a1917] rounded-3xl p-5 sm:p-6 border border-outline-variant/15">
+            <h2 className="font-sora text-base font-bold text-primary dark:text-white mb-4">Historique de mes abonnements</h2>
+            <div className="space-y-2.5">
+              {mySubscriptions.map((sub) => {
+                const stMap = {
+                  active: { label: 'Actif', cls: 'bg-emerald-100 text-emerald-800' },
+                  actif: { label: 'Actif', cls: 'bg-emerald-100 text-emerald-800' },
+                  a_renouveler: { label: 'À renouveler', cls: 'bg-amber-100 text-amber-800' },
+                  en_attente_paiement: { label: 'En attente de paiement', cls: 'bg-amber-100 text-amber-900' },
+                  suspended: { label: 'Suspendu', cls: 'bg-orange-100 text-orange-800' },
+                  expired: { label: 'Expiré', cls: 'bg-slate-100 text-slate-700' },
+                  resilie: { label: 'Résilié', cls: 'bg-rose-100 text-rose-800' },
+                  refuse: { label: 'Refusé', cls: 'bg-rose-100 text-rose-800' },
+                };
+                const badge = stMap[sub.statut] || { label: sub.statut, cls: 'bg-slate-100 text-slate-700' };
+                const reasonText = sub.motif_refus || sub.motif_suspension || sub.motif_resiliation || '';
+                return (
+                  <div key={sub.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-surface-container-low/40">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-primary dark:text-white">
+                          {SUBSCRIPTION_LABELS[sub.type] || sub.type}
+                        </p>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badge.cls}`}>{badge.label}</span>
+                        {sub.unite?.code && (
+                          <span className="text-xs font-semibold text-[#f95d00]">· Bureau {sub.unite.code}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-on-surface-variant">
+                        Du {formatDateDMY(sub.date_debut)} au {formatDateDMY(sub.date_fin)}
+                      </p>
+                      {reasonText && (
+                        <p className="text-xs text-rose-700">{reasonText}</p>
+                      )}
+                    </div>
+                    {sub.montant_ttc != null && (
+                      <p className="text-sm font-bold text-[#f95d00] shrink-0">
+                        <Money amount={sub.montant_ttc} showTaxType="TTC" />
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Historique éventuel */}
         {history.length > 0 && (
@@ -555,7 +695,7 @@ export default function MemberSubscription({ session }) {
               <button
                 type="button"
                 disabled={subscribing}
-                onClick={() => handleSubscribe({ type: confirmModal.type, isRenewal: confirmModal.isRenewal })}
+                onClick={() => handleSubscribe({ type: confirmModal.type, typeEspace: confirmModal.typeEspace, isRenewal: confirmModal.isRenewal })}
                 style={{ backgroundColor: '#f95d00', color: '#ffffff' }}
                 className="flex-1 py-2.5 rounded-xl text-xs font-bold disabled:opacity-50"
               >

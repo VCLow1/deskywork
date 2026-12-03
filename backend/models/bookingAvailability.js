@@ -11,10 +11,36 @@ function isManagerRole(role) {
 }
 
 /**
- * Règles d'accès réservées au Responsable :
- * - Saisie rétroactive (date_debut passée > 5 min) + motif obligatoire
- * - Dérogation à un conflit horaire
- * - Modification d'une réservation déjà payée (partiel/total) ou ayant un check-in validé
+ * Valide qu'une date/heure de début n'est pas dans le passé (strict, sans tolérance ni dérogation).
+ */
+function assertNotInPast(dateDebut, { existingDateDebut = null, allowUnchangedExisting = false } = {}) {
+  if (!dateDebut) return;
+  const startMs = new Date(dateDebut).getTime();
+  if (!Number.isFinite(startMs)) {
+    const err = new Error('Date ou horaire de début invalide.');
+    err.statusCode = 400;
+    err.code = 'INVALID_DATE';
+    throw err;
+  }
+  if (allowUnchangedExisting && existingDateDebut) {
+    const existingMs = new Date(existingDateDebut).getTime();
+    if (Number.isFinite(existingMs) && Math.abs(existingMs - startMs) < 60 * 1000) {
+      return;
+    }
+  }
+  if (startMs < Date.now()) {
+    const err = new Error('Impossible de réserver ou planifier une date ou un horaire passé.');
+    err.statusCode = 400;
+    err.code = 'PAST_DATE_NOT_ALLOWED';
+    throw err;
+  }
+}
+
+/**
+ * Règles de contrôle d'accès & validation dates :
+ * - Aucune réservation ou replanification sur une date/heure passée (tous rôles confondus)
+ * - Dérogation à un conflit horaire réservée au Responsable
+ * - Modification d'une réservation déjà payée (partiel/total) ou ayant un check-in validé réservée au Responsable
  */
 function assertManagerGuards({
   actorRole,
@@ -23,29 +49,14 @@ function assertManagerGuards({
   existingPaid = false,
   existingCheckedIn = false,
   overrideConflit = false,
-  motifRetroactif = '',
 }) {
   const manager = isManagerRole(actorRole);
 
   if (dateDebut) {
-    const startMs = new Date(dateDebut).getTime();
-    const isPast = Number.isFinite(startMs) && startMs < (Date.now() - 5 * 60 * 1000);
-    // Vérifier si modification sur réservation existante dont les dates passées n'ont pas changé
-    const sameExistingStart = existingBooking?.date_debut
-      && Math.abs(new Date(existingBooking.date_debut).getTime() - startMs) < 60 * 1000;
-
-    if (isPast && !sameExistingStart) {
-      if (!manager) {
-        const err = new Error('Seul le rôle Responsable peut effectuer une saisie rétroactive.');
-        err.statusCode = 403;
-        throw err;
-      }
-      if (!String(motifRetroactif || '').trim()) {
-        const err = new Error('Un motif obligatoire est requis pour toute saisie rétroactive.');
-        err.statusCode = 400;
-        throw err;
-      }
-    }
+    assertNotInPast(dateDebut, {
+      existingDateDebut: existingBooking?.date_debut || null,
+      allowUnchangedExisting: Boolean(existingBooking),
+    });
   }
 
   if (overrideConflit && !manager) {
@@ -110,7 +121,7 @@ function findAlternativeSlots({
   const slots = [];
 
   for (let start = openMs; start + durMs <= closeMs; start += stepMs) {
-    if (skipPast && start < nowMs - 5 * 60 * 1000) continue;
+    if (skipPast && start < nowMs) continue;
     const end = start + durMs;
     const hasConflict = busyIntervals.some((b) =>
       intervalsOverlapWithBuffer(start, end, b.date_debut, b.date_fin, bufferMinutes)
@@ -517,6 +528,7 @@ async function sweepPastConfirmedReservations(supabaseAdmin, { tenantId = null, 
 module.exports = {
   SHARED_SPACE_TYPES,
   isManagerRole,
+  assertNotInPast,
   assertManagerGuards,
   intervalsOverlapWithBuffer,
   tunisLocalYmdToUtcMs,
