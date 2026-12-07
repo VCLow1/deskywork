@@ -208,13 +208,15 @@ export function attach3DTiltSpotlight(selectorOrElements, scopeEl, { maxTilt = 6
   els.forEach((el) => {
     if (!el) return;
     const spot = el.querySelector('.gsap-spotlight-glow');
-    const rxTo = gsap.quickTo(el, 'rotateX', { duration: 0.28, ease: 'power2.out' });
-    const ryTo = gsap.quickTo(el, 'rotateY', { duration: 0.28, ease: 'power2.out' });
+    gsap.set(el, { transformPerspective: 950 });
+    const rxTo = gsap.quickTo(el, 'rotationX', { duration: 0.28, ease: 'power2.out' });
+    const ryTo = gsap.quickTo(el, 'rotationY', { duration: 0.28, ease: 'power2.out' });
+    const yTo = gsap.quickTo(el, 'y', { duration: 0.35, ease: 'power3.out' });
     const sxTo = spot ? gsap.quickTo(spot, 'x', { duration: 0.22, ease: 'power2.out' }) : null;
     const syTo = spot ? gsap.quickTo(spot, 'y', { duration: 0.22, ease: 'power2.out' }) : null;
 
     const onEnter = () => {
-      gsap.to(el, { y: liftY, transformPerspective: 950, duration: 0.3, ease: 'power3.out', overwrite: 'auto' });
+      yTo(liftY);
       if (spot) gsap.to(spot, { opacity: 1, duration: 0.25, overwrite: 'auto' });
     };
     const onMove = (e) => {
@@ -229,15 +231,9 @@ export function attach3DTiltSpotlight(selectorOrElements, scopeEl, { maxTilt = 6
       }
     };
     const onLeave = () => {
-      gsap.to(el, {
-        rotateX: 0,
-        rotateY: 0,
-        y: 0,
-        duration: 0.65,
-        ease: 'elastic.out(1, 0.5)',
-        clearProps: 'transform',
-        overwrite: 'auto',
-      });
+      rxTo(0);
+      ryTo(0);
+      yTo(0);
       if (spot) gsap.to(spot, { opacity: 0, duration: 0.3, overwrite: 'auto' });
     };
 

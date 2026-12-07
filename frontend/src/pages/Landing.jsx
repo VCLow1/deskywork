@@ -1306,7 +1306,7 @@ export default function Landing({ session }) {
           if (isDesktop) {
             gsap.set(stackCards[0], { yPercent: 0, scale: 1, opacity: 1, zIndex: 1 });
             stackCards.slice(1).forEach((card, idx) => {
-              gsap.set(card, { yPercent: 115, scale: 0.96, opacity: 0, zIndex: idx + 2 });
+              gsap.set(card, { yPercent: 108, scale: 1, opacity: 1, zIndex: idx + 2 });
             });
 
             const storyTl = gsap.timeline({
@@ -1337,12 +1337,12 @@ export default function Landing({ session }) {
               storyTl
                 .to(
                   stackCards[tPos],
-                  { y: -22, scale: 0.94, opacity: 0.3, duration: 0.9, ease: 'power2.inOut' },
+                  { y: -24, scale: 0.92, opacity: 0, duration: 0.72, ease: 'power2.in' },
                   tPos
                 )
                 .to(
                   stackCards[stepIdx],
-                  { yPercent: 0, scale: 1, opacity: 1, duration: 0.9, ease: 'power2.out' },
+                  { yPercent: 0, scale: 1, opacity: 1, duration: 0.95, ease: 'power2.out' },
                   tPos
                 );
             });
@@ -2834,8 +2834,10 @@ export default function Landing({ session }) {
         @media (min-width: 992px) {
           .story-deck {
             position: relative;
-            height: 360px;
+            height: 368px;
             display: block;
+            overflow: hidden;
+            border-radius: 26px;
           }
           .gsap-stack-card {
             position: absolute;
