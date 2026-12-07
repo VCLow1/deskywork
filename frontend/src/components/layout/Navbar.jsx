@@ -33,21 +33,22 @@ export default function Navbar({ session, activeLink = '', transparent = false }
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const navRef = useRef(null);
   const logoImgRef = useRef(null);
+  const scrollProgressRef = useRef(null);
   const dropdownRef = useRef(null);
   const dropdownPaneRef = useRef(null);
   const mobileMenuRef = useRef(null);
 
-  // Entrée navbar au chargement + détection scroll fluide via ScrollTrigger
+  // Entrée navbar au chargement + détection scroll fluide + barre de progression ScrollTrigger
   useGSAP(
     () => {
       if (!prefersReducedMotion() && navRef.current) {
         gsap.fromTo(
           navRef.current,
-          { y: -20, opacity: 0 },
+          { y: -24, opacity: 0 },
           {
             y: 0,
             opacity: 1,
-            duration: 0.55,
+            duration: 0.65,
             ease: 'power3.out',
             clearProps: 'transform,opacity',
           }
@@ -60,8 +61,25 @@ export default function Navbar({ session, activeLink = '', transparent = false }
         onEnter: () => setScrolled(true),
         onLeaveBack: () => setScrolled(false),
       });
+
+      if (!prefersReducedMotion() && scrollProgressRef.current) {
+        gsap.fromTo(
+          scrollProgressRef.current,
+          { scaleX: 0 },
+          {
+            scaleX: 1,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: document.documentElement,
+              start: 'top top',
+              end: 'bottom bottom',
+              scrub: 0.15,
+            },
+          }
+        );
+      }
     },
-    { scope: navRef, dependencies: [] }
+    { scope: navRef, dependencies: [location.pathname] }
   );
 
   // Micro-transition GPU du logo lors de la compression au scroll
@@ -568,6 +586,23 @@ export default function Navbar({ session, activeLink = '', transparent = false }
       `}</style>
 
       <nav ref={navRef} className={`ec-navbar ${isScrolledOrSolid ? 'solid' : 'transparent-nav'} ${scrolled ? 'nav-compact' : ''}`}>
+        {/* Barre de progression de scroll GSAP Scrub */}
+        <div
+          ref={scrollProgressRef}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 3,
+            background: 'linear-gradient(90deg, #f95d00 0%, #ff8a3d 60%, #ffb599 100%)',
+            transformOrigin: 'left center',
+            transform: 'scaleX(0)',
+            pointerEvents: 'none',
+            zIndex: 1001,
+          }}
+        />
         <div className="nav-inner">
           <div className="nav-bar">
             {/* 1. Logo DESKYWORK */}

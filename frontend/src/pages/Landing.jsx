@@ -63,22 +63,39 @@ function KpiCounter({ value, suffix, label, dark }) {
       }
       const counter = { val: 0 };
       numRef.current.textContent = '0';
-      gsap.to(counter, {
-        val: Number(value) || 0,
-        duration: 1.45,
-        ease: 'power3.out',
-        snap: { val: 1 },
+      const tl = gsap.timeline({
         scrollTrigger: {
           trigger: wrapRef.current,
-          start: 'top 85%',
+          start: 'top 86%',
           once: true,
         },
-        onUpdate: () => {
-          if (numRef.current) {
-            numRef.current.textContent = String(Math.round(counter.val));
-          }
-        },
       });
+      tl.fromTo(
+        wrapRef.current,
+        { y: 24, opacity: 0, scale: 0.86 },
+        { y: 0, opacity: 1, scale: 1, duration: 0.55, ease: 'back.out(1.6)', clearProps: 'transform,opacity' }
+      ).to(
+        counter,
+        {
+          val: Number(value) || 0,
+          duration: 1.7,
+          ease: 'expo.out',
+          snap: { val: 1 },
+          onUpdate: () => {
+            if (numRef.current) {
+              numRef.current.textContent = String(Math.round(counter.val));
+            }
+          },
+          onComplete: () => {
+            gsap.fromTo(
+              wrapRef.current,
+              { scale: 1.06 },
+              { scale: 1, duration: 0.35, ease: 'back.out(2)', clearProps: 'transform' }
+            );
+          },
+        },
+        0.05
+      );
     },
     { scope: wrapRef, dependencies: [value] }
   );
@@ -93,15 +110,63 @@ function KpiCounter({ value, suffix, label, dark }) {
   );
 }
 
-/* ─── Feature Card ─── */
+/* ─── Feature Card (Tilt 3D GPU + Bounce icône) ─── */
 function FeatureCard({ icon, title, desc, dark }) {
   const [hov, setHov] = useState(false);
+  const cardRef = useRef(null);
+  const iconBoxRef = useRef(null);
   const EC = getThemeColors(dark);
+
+  const handleMouseMove = (e) => {
+    if (prefersReducedMotion() || !cardRef.current || window.matchMedia?.('(pointer: coarse)').matches) return;
+    const rect = cardRef.current.getBoundingClientRect();
+    const dx = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const dy = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    gsap.to(cardRef.current, {
+      rotateY: dx * 5,
+      rotateX: -dy * 5,
+      y: -8,
+      transformPerspective: 900,
+      duration: 0.25,
+      ease: 'power2.out',
+      overwrite: 'auto',
+    });
+  };
+
+  const handleMouseEnter = () => {
+    setHov(true);
+    if (prefersReducedMotion()) return;
+    if (iconBoxRef.current) {
+      gsap.to(iconBoxRef.current, { scale: 1.14, rotation: -6, duration: 0.3, ease: 'back.out(1.8)' });
+    }
+  };
+
+  const handleMouseLeave = () => {
+    setHov(false);
+    if (prefersReducedMotion()) return;
+    if (cardRef.current) {
+      gsap.to(cardRef.current, {
+        rotateY: 0,
+        rotateX: 0,
+        y: 0,
+        duration: 0.42,
+        ease: 'power3.out',
+        clearProps: 'transform',
+        overwrite: 'auto',
+      });
+    }
+    if (iconBoxRef.current) {
+      gsap.to(iconBoxRef.current, { scale: 1, rotation: 0, duration: 0.35, ease: 'power3.out', clearProps: 'transform' });
+    }
+  };
+
   return (
     <div className="col-md-6 col-lg-4 gsap-feature-card">
       <div
-        onMouseEnter={() => setHov(true)}
-        onMouseLeave={() => setHov(false)}
+        ref={cardRef}
+        onMouseEnter={handleMouseEnter}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
         style={{
           backgroundColor: EC.cardBg,
           borderRadius: 20,
@@ -109,18 +174,21 @@ function FeatureCard({ icon, title, desc, dark }) {
           height: '100%',
           border: `1.5px solid ${hov ? EC.cobalt : EC.outline}`,
           boxShadow: hov
-            ? (dark ? '0 12px 32px rgba(0,0,0,.6)' : '0 12px 32px rgba(249,93,0,.14)')
+            ? (dark ? '0 18px 42px rgba(0,0,0,.65)' : '0 18px 42px rgba(249,93,0,.18)')
             : (dark ? '0 2px 10px rgba(0,0,0,.3)' : '0 2px 8px rgba(0,13,35,.05)'),
-          transition: 'all .3s ease',
-          transform: hov ? 'translateY(-6px)' : 'none',
+          transition: 'border-color .25s ease, box-shadow .25s ease',
+          transformStyle: 'preserve-3d',
         }}
       >
-        <div style={{
-          width: 52, height: 52, borderRadius: 14,
-          backgroundColor: hov ? EC.cobalt : EC.cobaltLight,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          marginBottom: '1.25rem', transition: 'background .3s',
-        }}>
+        <div
+          ref={iconBoxRef}
+          style={{
+            width: 52, height: 52, borderRadius: 14,
+            backgroundColor: hov ? EC.cobalt : EC.cobaltLight,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            marginBottom: '1.25rem', transition: 'background .25s',
+          }}
+        >
           <span className="material-symbols-outlined" style={{ color: hov ? '#ffffff' : (dark ? '#ff8a3d' : '#f95d00'), fontSize: 26 }}>{icon}</span>
         </div>
         <h5 style={{ fontFamily: 'Sora,sans-serif', fontWeight: 700, color: EC.navy, marginBottom: '.5rem' }}>{title}</h5>
@@ -172,14 +240,31 @@ function PricingCard({ badge, title, priceHt, customPriceLabel, period, desc, fe
           position: 'relative', overflow: 'hidden',
         }}
       >
-        {/* Glow top-right for highlighted card */}
+        {/* Glow top-right + animated shine sweep for highlighted Pro card */}
         {highlighted && (
-          <div style={{
-            position: 'absolute', top: -60, right: -60,
-            width: 200, height: 200,
-            background: 'radial-gradient(circle, rgba(249,93,0,.35) 0%, transparent 70%)',
-            pointerEvents: 'none',
-          }} />
+          <>
+            <div style={{
+              position: 'absolute', top: -60, right: -60,
+              width: 220, height: 220,
+              background: 'radial-gradient(circle, rgba(249,93,0,.42) 0%, transparent 70%)',
+              pointerEvents: 'none',
+            }} />
+            <div
+              className="gsap-pro-shine"
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: '55%',
+                background: 'linear-gradient(110deg, transparent 15%, rgba(255,255,255,0.12) 50%, transparent 85%)',
+                transform: 'translateX(-140%)',
+                pointerEvents: 'none',
+                zIndex: 1,
+              }}
+            />
+          </>
         )}
 
         {/* Badge row */}
@@ -639,6 +724,7 @@ export default function Landing({ session }) {
 
   const landingRef = useRef(null);
   const heroDockRef = useRef(null);
+  const rotatingWordRef = useRef(null);
   const featuredGridRef = useRef(null);
   const formationsGridRef = useRef(null);
   const formationOverlayRef = useRef(null);
@@ -955,7 +1041,7 @@ export default function Landing({ session }) {
 
   useModalMotion(Boolean(selectedFormationModal), formationOverlayRef, formationPanelRef, { duration: 0.28 });
 
-  // ── GSAP Master Setup (Landing Page + MatchMedia + Reduced Motion + FR/EN SplitText) ──
+  // ── GSAP Master Setup (Chorégraphie SaaS Premium + MatchMedia + Reduced Motion + FR/EN SplitText) ──
   useGSAP(
     () => {
       if (!landingRef.current) return undefined;
@@ -964,13 +1050,33 @@ export default function Landing({ session }) {
       const mm = setupMotionMatchMedia(landingRef.current, ({ isMobile, reduceMotion }) => {
         if (reduceMotion) return;
 
-        // 1. Timeline Hero coordonnée : Badge -> SplitText Titre -> Sous-titre -> Onglets -> Dock -> Réassurance
-        const heroTl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+        // 0. Halos ambiants flottants dans le Hero (yoyo GPU continu)
+        gsap.to('.hero-orb-1', {
+          x: isMobile ? 16 : 36,
+          y: isMobile ? -12 : -28,
+          scale: 1.12,
+          duration: 5.5,
+          ease: 'sine.inOut',
+          yoyo: true,
+          repeat: -1,
+        });
+        gsap.to('.hero-orb-2', {
+          x: isMobile ? -14 : -32,
+          y: isMobile ? 14 : 26,
+          scale: 1.1,
+          duration: 6.8,
+          ease: 'sine.inOut',
+          yoyo: true,
+          repeat: -1,
+        });
+
+        // 1. Timeline Hero cinématique coordonnée : Badge -> SplitText Titre -> Sous-titre -> Onglets -> Dock -> Réassurance
+        const heroTl = gsap.timeline({ delay: 0.06, defaults: { ease: 'expo.out' } });
 
         heroTl.fromTo(
           '.gsap-hero-badge',
-          { y: 16, opacity: 0 },
-          { y: 0, opacity: 1, duration: 0.45, clearProps: 'transform,opacity' }
+          { y: 20, opacity: 0, scale: 0.88 },
+          { y: 0, opacity: 1, scale: 1, duration: 0.55, ease: 'back.out(1.6)', clearProps: 'transform,opacity' }
         );
 
         const splitTargets = gsap.utils.toArray('.hero-split-text', landingRef.current);
@@ -983,16 +1089,17 @@ export default function Landing({ session }) {
           if (split.words?.length) {
             heroTl.fromTo(
               split.words,
-              { yPercent: 100, opacity: 0 },
+              { yPercent: 120, opacity: 0, rotation: 2.5 },
               {
                 yPercent: 0,
                 opacity: 1,
-                duration: isMobile ? 0.45 : 0.62,
-                stagger: isMobile ? 0.035 : 0.055,
-                ease: 'power3.out',
+                rotation: 0,
+                duration: isMobile ? 0.55 : 0.78,
+                stagger: isMobile ? 0.04 : 0.065,
+                ease: 'expo.out',
                 clearProps: 'transform,opacity',
               },
-              '-=0.22'
+              '-=0.25'
             );
           }
         }
@@ -1000,114 +1107,163 @@ export default function Landing({ session }) {
         heroTl
           .fromTo(
             '.gsap-hero-sub',
-            { y: 18, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.48, clearProps: 'transform,opacity' },
-            '-=0.35'
+            { y: 26, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.58, clearProps: 'transform,opacity' },
+            '-=0.42'
           )
           .fromTo(
             '.gsap-hero-tabs',
-            { y: 18, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.45, clearProps: 'transform,opacity' },
-            '-=0.32'
+            { y: 24, opacity: 0, scale: 0.96 },
+            { y: 0, opacity: 1, scale: 1, duration: 0.54, clearProps: 'transform,opacity' },
+            '-=0.38'
           )
           .fromTo(
             '.gsap-hero-dock',
-            { y: 24, opacity: 0, scale: 0.985 },
-            { y: 0, opacity: 1, scale: 1, duration: 0.52, clearProps: 'transform,opacity' },
-            '-=0.3'
-          )
-          .fromTo(
-            '.gsap-hero-reassurance',
-            { y: 14, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.42, clearProps: 'transform,opacity' },
-            '-=0.28'
+            { y: 36, opacity: 0, scale: 0.965 },
+            { y: 0, opacity: 1, scale: 1, duration: 0.65, ease: 'power4.out', clearProps: 'transform,opacity' },
+            '-=0.36'
           );
 
-        // 2. Parallaxe au scroll (scrub: true) sur le Hero
-        gsap.to('.hero-bg', {
-          yPercent: isMobile ? 5 : 12,
+        const reassuranceItems = gsap.utils.toArray('.gsap-hero-reassurance .reassurance-item', landingRef.current);
+        heroTl.fromTo(
+          reassuranceItems.length ? reassuranceItems : '.gsap-hero-reassurance',
+          { y: 16, opacity: 0 },
+          { y: 0, opacity: 1, duration: 0.48, stagger: 0.07, clearProps: 'transform,opacity' },
+          '-=0.34'
+        );
+
+        // 2. Parallaxe multi-couches au scroll (scrub: 0.5) sur le Hero
+        gsap.fromTo(
+          '.hero-bg',
+          { yPercent: 0, scale: 1.06 },
+          {
+            yPercent: isMobile ? 7 : 18,
+            scale: 1,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: '#search',
+              start: 'top top',
+              end: 'bottom top',
+              scrub: 0.5,
+            },
+          }
+        );
+        gsap.to('.hero-vignette', {
+          yPercent: isMobile ? -6 : -14,
           ease: 'none',
           scrollTrigger: {
             trigger: '#search',
             start: 'top top',
             end: 'bottom top',
-            scrub: true,
+            scrub: 0.5,
           },
         });
         gsap.to('.hero-parallax-fg', {
-          y: isMobile ? -8 : -22,
+          y: isMobile ? -14 : -42,
           ease: 'none',
           scrollTrigger: {
             trigger: '#search',
             start: 'top top',
             end: 'bottom top',
-            scrub: true,
+            scrub: 0.5,
           },
         });
 
-        // 3. Trust bar logos en cascade
+        // 3. Trust bar logos en cascade + flottement respirant continu
         const trustCards = gsap.utils.toArray('.trust-circle-card', landingRef.current);
         if (trustCards.length) {
           gsap.fromTo(
             trustCards,
-            { y: 20, opacity: 0, scale: 0.92 },
+            { y: 28, opacity: 0, scale: 0.85 },
             {
               y: 0,
               opacity: 1,
               scale: 1,
-              duration: 0.5,
-              stagger: 0.12,
-              ease: 'power3.out',
+              duration: 0.65,
+              stagger: 0.14,
+              ease: 'back.out(1.5)',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '#partenaires-logos', start: 'top 85%', once: true },
+              scrollTrigger: { trigger: '#partenaires-logos', start: 'top 86%', once: true },
+              onComplete: () => {
+                if (!isMobile) {
+                  gsap.to(trustCards, {
+                    y: -6,
+                    duration: 2.5,
+                    stagger: { each: 0.6, repeat: -1, yoyo: true },
+                    ease: 'sine.inOut',
+                    repeat: -1,
+                    yoyo: true,
+                  });
+                }
+              },
             }
           );
         }
 
-        // 4. Section À propos (#about) : header + 6 FeatureCards
+        // 4. Révélation dynamique de chaque titre de section (.gsap-sec-head)
+        gsap.utils.toArray('.gsap-sec-head', landingRef.current).forEach((head) => {
+          const children = head.querySelectorAll('.sec-badge, h2, p');
+          gsap.fromTo(
+            children.length ? children : head,
+            { y: 34, opacity: 0 },
+            {
+              y: 0,
+              opacity: 1,
+              duration: 0.72,
+              stagger: 0.1,
+              ease: 'expo.out',
+              clearProps: 'transform,opacity',
+              scrollTrigger: { trigger: head, start: 'top 84%', once: true },
+            }
+          );
+        });
+
+        // 5. Section À propos (#about) : header + 6 FeatureCards dynamiques
         gsap.fromTo(
           '.gsap-about-header',
-          { y: 24, opacity: 0 },
+          { y: 34, opacity: 0 },
           {
             y: 0,
             opacity: 1,
-            duration: 0.55,
-            ease: 'power3.out',
+            duration: 0.72,
+            ease: 'expo.out',
             clearProps: 'transform,opacity',
-            scrollTrigger: { trigger: '#about', start: 'top 80%', once: true },
+            scrollTrigger: { trigger: '#about', start: 'top 82%', once: true },
           }
         );
         const featureCards = gsap.utils.toArray('.gsap-feature-card', landingRef.current);
         if (featureCards.length) {
           gsap.fromTo(
             featureCards,
-            { y: isMobile ? 20 : 32, opacity: 0 },
+            { y: isMobile ? 32 : 58, scale: 0.92, opacity: 0 },
             {
               y: 0,
+              scale: 1,
               opacity: 1,
-              duration: 0.52,
-              stagger: isMobile ? 0.05 : 0.08,
-              ease: 'power3.out',
+              duration: 0.7,
+              stagger: isMobile ? 0.06 : 0.1,
+              ease: 'back.out(1.25)',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '.gsap-features-grid', start: 'top 82%', once: true },
+              scrollTrigger: { trigger: '.gsap-features-grid', start: 'top 84%', once: true },
             }
           );
         }
 
-        // 5. Tarifs & Abonnements (#tarifs) : 3 cartes en cascade + mise en avant douce Pro
+        // 6. Tarifs & Abonnements (#tarifs) : 3 cartes en cascade + brillance continue Pro
         const pricingCards = gsap.utils.toArray('.gsap-pricing-card', landingRef.current);
         if (pricingCards.length) {
           gsap.fromTo(
             pricingCards,
-            { y: isMobile ? 24 : 36, opacity: 0 },
+            { y: isMobile ? 36 : 60, scale: 0.93, opacity: 0 },
             {
               y: 0,
+              scale: 1,
               opacity: 1,
-              duration: 0.58,
-              stagger: 0.1,
-              ease: 'power3.out',
+              duration: 0.72,
+              stagger: 0.13,
+              ease: 'power4.out',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '.gsap-pricing-grid', start: 'top 82%', once: true },
+              scrollTrigger: { trigger: '.gsap-pricing-grid', start: 'top 84%', once: true },
             }
           );
         }
@@ -1117,91 +1273,117 @@ export default function Landing({ session }) {
             proCard,
             { y: 0 },
             {
-              y: -8,
-              duration: 0.65,
-              ease: 'power3.out',
+              y: -10,
+              duration: 0.75,
+              ease: 'back.out(1.4)',
               clearProps: 'transform',
-              scrollTrigger: { trigger: '.gsap-pricing-grid', start: 'top 76%', once: true },
+              scrollTrigger: { trigger: '.gsap-pricing-grid', start: 'top 78%', once: true },
+            }
+          );
+        }
+        const proShine = landingRef.current.querySelector('.gsap-pro-shine');
+        if (proShine) {
+          gsap.fromTo(
+            proShine,
+            { xPercent: -140 },
+            {
+              xPercent: 280,
+              duration: 1.35,
+              ease: 'power2.inOut',
+              repeat: -1,
+              repeatDelay: 3.4,
             }
           );
         }
 
-        // 6. Partenaires (#partenaires)
+        // 7. Partenaires (#partenaires) : glissement opposé + zoom doux logo au survol
         const partnerCards = gsap.utils.toArray('#partenaires .partner-card', landingRef.current);
         if (partnerCards.length) {
-          gsap.fromTo(
-            partnerCards,
-            { y: isMobile ? 24 : 36, opacity: 0 },
-            {
-              y: 0,
-              opacity: 1,
-              duration: 0.55,
-              stagger: 0.12,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '#partenaires', start: 'top 80%', once: true },
-            }
-          );
+          partnerCards.forEach((card, idx) => {
+            const dir = idx % 2 === 0 ? -1 : 1;
+            gsap.fromTo(
+              card,
+              {
+                x: isMobile ? 0 : dir * 48,
+                y: isMobile ? 32 : 24,
+                rotation: isMobile ? 0 : dir * 1.4,
+                opacity: 0,
+              },
+              {
+                x: 0,
+                y: 0,
+                rotation: 0,
+                opacity: 1,
+                duration: 0.78,
+                ease: 'power3.out',
+                clearProps: 'transform,opacity',
+                scrollTrigger: { trigger: '#partenaires', start: 'top 82%', once: true },
+              }
+            );
+          });
         }
 
-        // 7. Section Entreprises B2B (#entreprises)
+        // 8. Section Entreprises B2B (#entreprises) : slide latéral croisé
         const b2bBlocks = gsap.utils.toArray('.gsap-b2b-block', landingRef.current);
-        if (b2bBlocks.length) {
+        b2bBlocks.forEach((blk, idx) => {
+          const dir = idx === 0 ? -1 : 1;
           gsap.fromTo(
-            b2bBlocks,
-            { y: 28, opacity: 0 },
+            blk,
+            { x: isMobile ? 0 : dir * 48, y: isMobile ? 28 : 0, opacity: 0 },
             {
+              x: 0,
               y: 0,
               opacity: 1,
-              duration: 0.55,
-              stagger: 0.12,
+              duration: 0.74,
               ease: 'power3.out',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '#entreprises', start: 'top 80%', once: true },
+              scrollTrigger: { trigger: '#entreprises', start: 'top 82%', once: true },
             }
           );
-        }
+        });
 
-        // 8. Témoignages (#temoignages)
+        // 9. Témoignages (#temoignages)
         const testiCards = gsap.utils.toArray('.gsap-testi-card', landingRef.current);
         if (testiCards.length) {
           gsap.fromTo(
             testiCards,
-            { y: 30, opacity: 0 },
+            { y: 50, scale: 0.94, opacity: 0 },
             {
               y: 0,
+              scale: 1,
               opacity: 1,
-              duration: 0.55,
-              stagger: 0.1,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '#temoignages', start: 'top 82%', once: true },
-            }
-          );
-        }
-
-        // 9. Contact (#contact)
-        const contactBlocks = gsap.utils.toArray('.gsap-contact-block', landingRef.current);
-        if (contactBlocks.length) {
-          gsap.fromTo(
-            contactBlocks,
-            { y: 28, opacity: 0 },
-            {
-              y: 0,
-              opacity: 1,
-              duration: 0.55,
+              duration: 0.7,
               stagger: 0.12,
               ease: 'power3.out',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: '#contact', start: 'top 82%', once: true },
+              scrollTrigger: { trigger: '#temoignages', start: 'top 84%', once: true },
             }
           );
         }
+
+        // 10. Contact (#contact)
+        const contactBlocks = gsap.utils.toArray('.gsap-contact-block', landingRef.current);
+        contactBlocks.forEach((blk, idx) => {
+          const dir = idx === 0 ? -1 : 1;
+          gsap.fromTo(
+            blk,
+            { x: isMobile ? 0 : dir * 36, y: isMobile ? 28 : 16, opacity: 0 },
+            {
+              x: 0,
+              y: 0,
+              opacity: 1,
+              duration: 0.72,
+              ease: 'power3.out',
+              clearProps: 'transform,opacity',
+              scrollTrigger: { trigger: '#contact', start: 'top 84%', once: true },
+            }
+          );
+        });
       });
 
       const detachMagnetic = attachMagneticEffect('.gsap-magnetic-cta', landingRef.current, {
-        strength: 0.14,
-        scale: 1.03,
+        strength: 0.24,
+        scale: 1.04,
       });
 
       return () => {
@@ -1213,7 +1395,27 @@ export default function Landing({ session }) {
     { scope: landingRef, dependencies: [lang] }
   );
 
-  // Cascade + hover GPU sur les espaces recommandés (#featured)
+  // Animation GSAP dynamique à chaque rotation de mot-clé H1
+  useGSAP(
+    () => {
+      if (prefersReducedMotion() || !rotatingWordRef.current) return;
+      gsap.fromTo(
+        rotatingWordRef.current,
+        { yPercent: 110, opacity: 0, scale: 0.94 },
+        {
+          yPercent: 0,
+          opacity: 1,
+          scale: 1,
+          duration: 0.52,
+          ease: 'back.out(1.4)',
+          clearProps: 'transform,opacity',
+        }
+      );
+    },
+    { scope: landingRef, dependencies: [currentWordIdx, lang] }
+  );
+
+  // Cascade dynamique + tilt 3D + zoom photo GPU sur les espaces recommandés (#featured)
   useGSAP(
     () => {
       if (prefersReducedMotion() || !landingRef.current) return undefined;
@@ -1222,15 +1424,16 @@ export default function Landing({ session }) {
 
       gsap.fromTo(
         cards,
-        { y: 40, opacity: 0 },
+        { y: 65, scale: 0.93, opacity: 0 },
         {
           y: 0,
+          scale: 1,
           opacity: 1,
-          duration: 0.56,
-          stagger: 0.1,
-          ease: 'power3.out',
+          duration: 0.76,
+          stagger: 0.13,
+          ease: 'power4.out',
           clearProps: 'transform,opacity',
-          scrollTrigger: { trigger: '#featured', start: 'top 82%', once: true },
+          scrollTrigger: { trigger: '#featured', start: 'top 84%', once: true },
         }
       );
 
@@ -1244,20 +1447,36 @@ export default function Landing({ session }) {
         const cta = card.querySelector('.gsap-featured-cta');
         if (!inner) return;
 
+        const onMove = (e) => {
+          const rect = inner.getBoundingClientRect();
+          const dx = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+          const dy = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+          gsap.to(inner, {
+            rotateY: dx * 4,
+            rotateX: -dy * 4,
+            y: -8,
+            transformPerspective: 900,
+            duration: 0.25,
+            ease: 'power2.out',
+            overwrite: 'auto',
+          });
+        };
         const onEnter = () => {
-          gsap.to(inner, { y: -6, duration: 0.28, ease: 'power3.out', overwrite: 'auto' });
-          if (img) gsap.to(img, { scale: 1.05, duration: 0.45, ease: 'power2.out', overwrite: 'auto' });
-          if (cta) gsap.to(cta, { y: -2, scale: 1.03, duration: 0.24, ease: 'power3.out', overwrite: 'auto' });
+          gsap.to(inner, { y: -8, duration: 0.3, ease: 'power3.out', overwrite: 'auto' });
+          if (img) gsap.to(img, { scale: 1.07, duration: 0.5, ease: 'power2.out', overwrite: 'auto' });
+          if (cta) gsap.to(cta, { y: -2, scale: 1.04, duration: 0.24, ease: 'back.out(1.6)', overwrite: 'auto' });
         };
         const onLeave = () => {
-          gsap.to(inner, { y: 0, duration: 0.32, ease: 'power3.out', clearProps: 'transform', overwrite: 'auto' });
-          if (img) gsap.to(img, { scale: 1, duration: 0.45, ease: 'power2.out', clearProps: 'transform', overwrite: 'auto' });
-          if (cta) gsap.to(cta, { y: 0, scale: 1, duration: 0.28, ease: 'power3.out', clearProps: 'transform', overwrite: 'auto' });
+          gsap.to(inner, { rotateY: 0, rotateX: 0, y: 0, duration: 0.42, ease: 'power3.out', clearProps: 'transform', overwrite: 'auto' });
+          if (img) gsap.to(img, { scale: 1, duration: 0.5, ease: 'power2.out', clearProps: 'transform', overwrite: 'auto' });
+          if (cta) gsap.to(cta, { y: 0, scale: 1, duration: 0.3, ease: 'power3.out', clearProps: 'transform', overwrite: 'auto' });
         };
         inner.addEventListener('mouseenter', onEnter);
+        inner.addEventListener('mousemove', onMove);
         inner.addEventListener('mouseleave', onLeave);
         cleanups.push(() => {
           inner.removeEventListener('mouseenter', onEnter);
+          inner.removeEventListener('mousemove', onMove);
           inner.removeEventListener('mouseleave', onLeave);
         });
       });
@@ -1275,12 +1494,13 @@ export default function Landing({ session }) {
       if (!cards.length) return;
       gsap.fromTo(
         cards,
-        { y: 26, opacity: 0 },
+        { y: 46, scale: 0.94, opacity: 0 },
         {
           y: 0,
+          scale: 1,
           opacity: 1,
-          duration: 0.48,
-          stagger: 0.08,
+          duration: 0.64,
+          stagger: 0.1,
           ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: { trigger: '#formations', start: 'top 84%', once: true },
@@ -1290,7 +1510,7 @@ export default function Landing({ session }) {
     { scope: landingRef, dependencies: [publicFormations.length] }
   );
 
-  // Bascule verticale fluide des prix au changement Mensuel <-> Trimestriel
+  // Bascule 3D verticale fluide des prix au changement Mensuel <-> Trimestriel
   useGSAP(
     () => {
       if (!pricingMountedRef.current) {
@@ -1300,13 +1520,14 @@ export default function Landing({ session }) {
       if (prefersReducedMotion() || !landingRef.current) return;
       gsap.fromTo(
         '.gsap-price-value',
-        { y: 12, opacity: 0 },
+        { y: 16, rotationX: -45, opacity: 0, transformPerspective: 600 },
         {
           y: 0,
+          rotationX: 0,
           opacity: 1,
-          duration: 0.32,
-          stagger: 0.04,
-          ease: 'power3.out',
+          duration: 0.44,
+          stagger: 0.06,
+          ease: 'back.out(1.4)',
           clearProps: 'transform,opacity',
         }
       );
@@ -1511,27 +1732,35 @@ export default function Landing({ session }) {
           max-width:880px;
         }
         .rotating-word-container {
-          display:inline-block;
+          display:inline-flex;
+          align-items:baseline;
           position:relative;
           vertical-align:bottom;
           overflow:hidden;
-          height:1.24em;
-          min-width:180px;
-        }
-        @media(min-width:640px) {
-          .rotating-word-container { min-width:270px; }
+          height:1.22em;
         }
         .rotating-word-active {
           display:inline-block;
-          background:linear-gradient(135deg, #f95d00 0%, #ff8a3d 100%);
-          -webkit-background-clip:text;
-          -webkit-text-fill-color:transparent;
-          animation:wordSlideUp .45s cubic-bezier(.16,1,.3,1) both;
+          color:#f95d00;
           font-weight:900;
+          white-space:nowrap;
         }
-        @keyframes wordSlideUp {
-          0%   { transform:translateY(100%); opacity:0; filter:blur(4px); }
-          100% { transform:translateY(0); opacity:1; filter:blur(0); }
+        .hero-orb-1, .hero-orb-2 {
+          position:absolute;
+          border-radius:50%;
+          pointer-events:none;
+          z-index:1;
+          filter:blur(56px);
+        }
+        .hero-orb-1 {
+          width:360px; height:360px;
+          top:-60px; right:8%;
+          background:radial-gradient(circle, rgba(249,93,0,0.26) 0%, transparent 70%);
+        }
+        .hero-orb-2 {
+          width:300px; height:300px;
+          bottom:6%; left:4%;
+          background:radial-gradient(circle, rgba(255,138,61,0.2) 0%, transparent 70%);
         }
         .hero-sub-text {
           color:${dark ? '#cbd5e1' : '#334155'};
@@ -1570,9 +1799,15 @@ export default function Landing({ session }) {
           box-shadow:0 4px 16px rgba(249, 93, 0, 0.4);
         }
         .hero-tab-badge {
-          font-size:.62rem; font-weight:800;
-          letter-spacing:.05em; padding:2px 7px;
-          border-radius:999px; background:rgba(255, 255, 255, 0.22);
+          font-size:.64rem; font-weight:800;
+          letter-spacing:.05em; padding:2px 8px;
+          border-radius:999px;
+          background:rgba(249, 93, 0, 0.14);
+          color:#f95d00;
+          transition:background .2s ease, color .2s ease;
+        }
+        .hero-tab-btn.active .hero-tab-badge {
+          background:rgba(255, 255, 255, 0.25);
           color:#ffffff;
         }
 
@@ -2173,9 +2408,25 @@ export default function Landing({ session }) {
           border:1px solid rgba(255,255,255,.08);
           box-shadow:0 8px 32px rgba(0,0,0,.35);
           transition:box-shadow .3s ease, border-color .3s ease;
+          transform-style: preserve-3d;
         }
-        .space-card:hover { box-shadow:0 16px 48px rgba(249,93,0,.25); border-color:rgba(249,93,0,.45) !important; }
+        .space-card:hover { box-shadow:0 20px 52px rgba(249,93,0,.3); border-color:rgba(249,93,0,.55) !important; }
         .space-card img { width:100%; height:100%; object-fit:cover; }
+        #featured .space-card h3 a,
+        #featured .space-card h3 a[href] {
+          color: #ffffff !important;
+          transition: color .2s ease;
+        }
+        #featured .space-card:hover h3 a,
+        #featured .space-card h3 a:hover {
+          color: #ffb599 !important;
+        }
+        .partner-card .partner-visual img {
+          transition: transform .42s cubic-bezier(.16,1,.3,1);
+        }
+        .partner-card:hover .partner-visual img {
+          transform: scale(1.07);
+        }
         .space-overlay {
           position:absolute; inset:0;
           background:linear-gradient(180deg, rgba(16,15,13,.1) 0%, rgba(16,15,13,.75) 65%, #100f0d 100%);
@@ -2329,6 +2580,8 @@ export default function Landing({ session }) {
         </div>
         <div className="hero-shade" />
         <div className="hero-vignette" />
+        <div className="hero-orb-1" aria-hidden="true" />
+        <div className="hero-orb-2" aria-hidden="true" />
 
         <div className="hero-content container hero-parallax-fg">
           <div className="row align-items-center g-4">
@@ -2343,7 +2596,7 @@ export default function Landing({ session }) {
               <h1 className="hero-title-h1 gsap-hero-title">
                 <span className="hero-split-text">{t('landing.heroTitlePrefix')}</span>&nbsp;
                 <span className="rotating-word-container">
-                  <span key={currentWordIdx} className="rotating-word-active">
+                  <span ref={rotatingWordRef} key={currentWordIdx} className="rotating-word-active">
                     {rotatingWords[currentWordIdx]}
                   </span>
                 </span>&nbsp;
@@ -2893,7 +3146,7 @@ export default function Landing({ session }) {
       <section id="featured" className="py-5" style={{ backgroundColor: '#100f0d' }}>
         <span id="espaces" style={{ position: 'absolute', top: 0 }} />
         <div className="container py-4">
-          <div className="text-center mb-5">
+          <div className="text-center mb-5 gsap-sec-head">
             <span className="sec-badge inv">{t('landing.featuredBadge')}</span>
             <h2 className="sora fw-bold text-white mb-3" style={{ fontSize: 'clamp(1.8rem,3vw,2.4rem)' }}>
               {t('landing.featuredTitle')}
@@ -3100,7 +3353,7 @@ export default function Landing({ session }) {
       <section id="tarifs" className="py-5" style={{ backgroundColor: EC.bgLow, transition: 'background .3s ease' }}>
         <span id="pricing" style={{ position: 'absolute', top: 0 }} />
         <div className="container py-4">
-          <div className="text-center mb-4">
+          <div className="text-center mb-4 gsap-sec-head">
             <span className="sec-badge">Tarifs &amp; Offres Partenaires · VC LOW</span>
             <h2 className="sora fw-bold mb-3" style={{ color: EC.navy, fontSize: 'clamp(1.8rem,3vw,2.4rem)' }}>
               Des offres transparentes, sans engagement et 0 DT d&apos;installation
@@ -3188,7 +3441,7 @@ export default function Landing({ session }) {
       <section id="partenaires" className="py-5" style={{ backgroundColor: EC.bg, transition: 'background .3s ease', scrollMarginTop: '90px' }}>
         <span id="entreprises" style={{ position: 'absolute', top: 0 }} />
         <div className="container py-4">
-          <div className="text-center mb-5">
+          <div className="text-center mb-5 gsap-sec-head">
             <span className="sec-badge">{t('landing.partnersBadge')}</span>
             <h2 className="sora fw-bold mb-3" style={{ color: EC.navy, fontSize: 'clamp(1.7rem,2.8vw,2.3rem)' }}>
               {t('landing.partnersTitle')}
@@ -3612,7 +3865,7 @@ export default function Landing({ session }) {
       ══════════════════════════════════════════════════════════════════════ */}
       <section id="formations" className="py-5" style={{ backgroundColor: EC.bgLow, transition: 'background .3s ease', scrollMarginTop: '80px' }}>
         <div className="container py-4">
-          <div className="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+          <div className="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4 gsap-sec-head">
             <div>
               <span className="sec-badge">{t('landing.formationsBadge')}</span>
               <h2 className="sora fw-bold mb-1" style={{ color: EC.navy, fontSize: 'clamp(1.7rem,2.8vw,2.2rem)' }}>
@@ -3857,7 +4110,7 @@ export default function Landing({ session }) {
       ══════════════════════════════════════════════════════════════════════ */}
       <section id="temoignages" className="py-5" style={{ backgroundColor: EC.bg, transition: 'background .3s ease' }}>
         <div className="container py-4">
-          <div className="text-center mb-5">
+          <div className="text-center mb-5 gsap-sec-head">
             <span className="sec-badge">{t('landing.testimonialsBadge')}</span>
             <h2 className="sora fw-bold mb-3" style={{ color: EC.navy, fontSize: 'clamp(1.8rem,3vw,2.4rem)' }}>
               {t('landing.testimonialsTitle')}
@@ -3912,16 +4165,16 @@ export default function Landing({ session }) {
                 <form onSubmit={handleContactSubmit}>
                   <div className="row g-3">
                     <div className="col-md-6">
-                      <label className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactName')}</label>
-                      <input type="text" required className="ec-input" placeholder={t('landing.contactName')} value={contactForm.nom} onChange={(e) => setContactForm((f) => ({ ...f, nom: e.target.value }))} />
+                      <label htmlFor="contact-nom" className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactName')}</label>
+                      <input id="contact-nom" name="nom" type="text" required className="ec-input" placeholder={t('landing.contactName')} value={contactForm.nom} onChange={(e) => setContactForm((f) => ({ ...f, nom: e.target.value }))} />
                     </div>
                     <div className="col-md-6">
-                      <label className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactEmailInput')}</label>
-                      <input type="email" required className="ec-input" placeholder="votre@email.com" value={contactForm.email} onChange={(e) => setContactForm((f) => ({ ...f, email: e.target.value }))} />
+                      <label htmlFor="contact-email" className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactEmailInput')}</label>
+                      <input id="contact-email" name="email" type="email" required className="ec-input" placeholder="votre@email.com" value={contactForm.email} onChange={(e) => setContactForm((f) => ({ ...f, email: e.target.value }))} />
                     </div>
                     <div className="col-12">
-                      <label className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactSubject')}</label>
-                      <select required className="ec-input" value={contactForm.sujet} onChange={(e) => setContactForm((f) => ({ ...f, sujet: e.target.value }))}>
+                      <label htmlFor="contact-sujet" className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactSubject')}</label>
+                      <select id="contact-sujet" name="sujet" required className="ec-input" value={contactForm.sujet} onChange={(e) => setContactForm((f) => ({ ...f, sujet: e.target.value }))}>
                         <option value="">{t('landing.contactSubject')}</option>
                         <option value="general">{t('landing.contactSubjectGeneral')}</option>
                         <option value="partner">{t('landing.contactSubjectPartner')}</option>
@@ -3930,8 +4183,8 @@ export default function Landing({ session }) {
                       </select>
                     </div>
                     <div className="col-12">
-                      <label className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactMessage')}</label>
-                      <textarea required className="ec-input" rows={4} placeholder={t('landing.contactMessage')} style={{ resize: 'vertical' }} value={contactForm.message} onChange={(e) => setContactForm((f) => ({ ...f, message: e.target.value }))} />
+                      <label htmlFor="contact-message" className="fw-semibold mb-2 d-block" style={{ color: EC.navy, fontSize: '.875rem' }}>{t('landing.contactMessage')}</label>
+                      <textarea id="contact-message" name="message" required className="ec-input" rows={4} placeholder={t('landing.contactMessage')} style={{ resize: 'vertical' }} value={contactForm.message} onChange={(e) => setContactForm((f) => ({ ...f, message: e.target.value }))} />
                     </div>
                     <div className="col-12">
                       <button

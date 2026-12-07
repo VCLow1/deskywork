@@ -58,11 +58,11 @@ export function useDrawerMotion(isOpen, drawerRef, { x = -24, y = 0, duration = 
  */
 export function useStaggerReveal(scopeRef, selector, dependencies = [], options = {}) {
   const {
-    duration = 0.34,
-    stagger = 0.045,
-    y = 12,
+    duration = 0.38,
+    stagger = 0.055,
+    y = 16,
     x = 0,
-    scale = 1,
+    scale = 0.985,
     enabled = true,
   } = options;
 

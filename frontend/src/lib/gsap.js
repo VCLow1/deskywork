@@ -149,7 +149,7 @@ export function refreshScrollTriggerDebounced(delayMs = 100) {
 /**
  * Attache un léger effet magnétique + rebond GPU (scale: 1.03) aux boutons CTA sur desktop.
  */
-export function attachMagneticEffect(selectorOrElements, scopeEl, { strength = 0.16, scale = 1.03 } = {}) {
+export function attachMagneticEffect(selectorOrElements, scopeEl, { strength = 0.24, scale = 1.04 } = {}) {
   if (typeof window === 'undefined' || prefersReducedMotion()) return () => {};
   const isTouch = window.matchMedia?.('(pointer: coarse)').matches;
   const els = gsap.utils.toArray(selectorOrElements, scopeEl);
