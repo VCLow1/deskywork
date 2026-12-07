@@ -52,10 +52,11 @@ export function useGSAP(callback, configOrDeps = []) {
       contextRef.current = null;
     }
 
-    const ctx = gsap.context(() => {
+    const ctx = gsap.context((self, safe) => {
       if (typeof callback === 'function') {
-        callback(ctx, ctx.add ? (fn) => ctx.add(fn) : (fn) => fn);
+        return callback(self, safe || ((fn) => self.add(null, fn)));
       }
+      return undefined;
     }, scopeTarget || undefined);
 
     contextRef.current = ctx;
