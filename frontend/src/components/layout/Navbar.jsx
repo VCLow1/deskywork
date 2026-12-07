@@ -8,6 +8,7 @@ import {
   ScrollTrigger,
   useGSAP,
   scrollToSection,
+  attachMagneticEffect,
   prefersReducedMotion,
 } from '../../lib/gsap';
 import logoDark from '../../assets/images/logo-deskywork-dark.png';
@@ -73,11 +74,13 @@ export default function Navbar({ session, activeLink = '', transparent = false }
               trigger: document.documentElement,
               start: 'top top',
               end: 'bottom bottom',
-              scrub: 0.15,
+              scrub: true,
             },
           }
         );
       }
+
+      return attachMagneticEffect('.gsap-nav-magnetic', navRef.current, { strength: 0.24, scale: 1.04 });
     },
     { scope: navRef, dependencies: [location.pathname] }
   );
@@ -595,8 +598,9 @@ export default function Navbar({ session, activeLink = '', transparent = false }
             top: 0,
             left: 0,
             right: 0,
-            height: 3,
+            height: 3.5,
             background: 'linear-gradient(90deg, #f95d00 0%, #ff8a3d 60%, #ffb599 100%)',
+            boxShadow: '0 0 12px rgba(249, 93, 0, 0.55)',
             transformOrigin: 'left center',
             transform: 'scaleX(0)',
             pointerEvents: 'none',
@@ -704,7 +708,7 @@ export default function Navbar({ session, activeLink = '', transparent = false }
               {/* 5. Boutons d'authentification */}
               {session ? (
                 <>
-                  <Link to="/dashboard" className="btn-portal">
+                  <Link to="/dashboard" className="btn-portal gsap-nav-magnetic">
                     <span className="material-symbols-outlined" style={{ fontSize: 16, marginRight: 5, verticalAlign: 'middle' }}>
                       dashboard
                     </span>
@@ -719,7 +723,7 @@ export default function Navbar({ session, activeLink = '', transparent = false }
                   <Link to="/login" className="btn-login">
                     {t('navbar.login')}
                   </Link>
-                  <Link to="/register" className="btn-cta">
+                  <Link to="/register" className="btn-cta gsap-nav-magnetic">
                     {t('navbar.register')}
                   </Link>
                 </>

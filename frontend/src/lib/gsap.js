@@ -147,9 +147,9 @@ export function refreshScrollTriggerDebounced(delayMs = 100) {
 }
 
 /**
- * Attache un léger effet magnétique + rebond GPU (scale: 1.03) aux boutons CTA sur desktop.
+ * Attache un effet magnétique fluide basé sur gsap.quickTo + rebond elastic.out(1, 0.4) aux gros CTAs.
  */
-export function attachMagneticEffect(selectorOrElements, scopeEl, { strength = 0.24, scale = 1.04 } = {}) {
+export function attachMagneticEffect(selectorOrElements, scopeEl, { strength = 0.28, scale = 1.04 } = {}) {
   if (typeof window === 'undefined' || prefersReducedMotion()) return () => {};
   const isTouch = window.matchMedia?.('(pointer: coarse)').matches;
   const els = gsap.utils.toArray(selectorOrElements, scopeEl);
@@ -157,32 +157,88 @@ export function attachMagneticEffect(selectorOrElements, scopeEl, { strength = 0
 
   els.forEach((el) => {
     if (!el) return;
+    const xTo = gsap.quickTo(el, 'x', { duration: 0.35, ease: 'power3.out' });
+    const yTo = gsap.quickTo(el, 'y', { duration: 0.35, ease: 'power3.out' });
+
     const onEnter = () => {
-      gsap.to(el, { scale, duration: 0.24, ease: 'power3.out', overwrite: 'auto' });
+      gsap.to(el, { scale, duration: 0.28, ease: 'power3.out', overwrite: 'auto' });
     };
     const onMove = (e) => {
       if (isTouch) return;
       const rect = el.getBoundingClientRect();
       const relX = e.clientX - (rect.left + rect.width / 2);
       const relY = e.clientY - (rect.top + rect.height / 2);
-      gsap.to(el, {
-        x: Math.max(-8, Math.min(8, relX * strength)),
-        y: Math.max(-6, Math.min(6, relY * strength)),
-        duration: 0.25,
-        ease: 'power2.out',
-        overwrite: 'auto',
-      });
+      xTo(Math.max(-14, Math.min(14, relX * strength)));
+      yTo(Math.max(-10, Math.min(10, relY * strength)));
     };
     const onLeave = () => {
       gsap.to(el, {
         x: 0,
         y: 0,
         scale: 1,
-        duration: 0.35,
-        ease: 'power3.out',
+        duration: 0.75,
+        ease: 'elastic.out(1, 0.4)',
         clearProps: 'transform',
         overwrite: 'auto',
       });
+    };
+
+    el.addEventListener('mouseenter', onEnter);
+    el.addEventListener('mousemove', onMove);
+    el.addEventListener('mouseleave', onLeave);
+    cleanups.push(() => {
+      el.removeEventListener('mouseenter', onEnter);
+      el.removeEventListener('mousemove', onMove);
+      el.removeEventListener('mouseleave', onLeave);
+    });
+  });
+
+  return () => cleanups.forEach((fn) => fn());
+}
+
+/**
+ * Attache un Tilt 3D (rotateX/rotateY) + Spotlight curseur GPU (gsap.quickTo) sur des cartes.
+ */
+export function attach3DTiltSpotlight(selectorOrElements, scopeEl, { maxTilt = 6, liftY = -8 } = {}) {
+  if (typeof window === 'undefined' || prefersReducedMotion()) return () => {};
+  if (window.matchMedia?.('(pointer: coarse)').matches) return () => {};
+  const els = gsap.utils.toArray(selectorOrElements, scopeEl);
+  const cleanups = [];
+
+  els.forEach((el) => {
+    if (!el) return;
+    const spot = el.querySelector('.gsap-spotlight-glow');
+    const rxTo = gsap.quickTo(el, 'rotateX', { duration: 0.28, ease: 'power2.out' });
+    const ryTo = gsap.quickTo(el, 'rotateY', { duration: 0.28, ease: 'power2.out' });
+    const sxTo = spot ? gsap.quickTo(spot, 'x', { duration: 0.22, ease: 'power2.out' }) : null;
+    const syTo = spot ? gsap.quickTo(spot, 'y', { duration: 0.22, ease: 'power2.out' }) : null;
+
+    const onEnter = () => {
+      gsap.to(el, { y: liftY, transformPerspective: 950, duration: 0.3, ease: 'power3.out', overwrite: 'auto' });
+      if (spot) gsap.to(spot, { opacity: 1, duration: 0.25, overwrite: 'auto' });
+    };
+    const onMove = (e) => {
+      const rect = el.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / rect.width;
+      const py = (e.clientY - rect.top) / rect.height;
+      ryTo((px - 0.5) * maxTilt * 2);
+      rxTo((0.5 - py) * maxTilt * 2);
+      if (sxTo && syTo) {
+        sxTo(e.clientX - rect.left);
+        syTo(e.clientY - rect.top);
+      }
+    };
+    const onLeave = () => {
+      gsap.to(el, {
+        rotateX: 0,
+        rotateY: 0,
+        y: 0,
+        duration: 0.65,
+        ease: 'elastic.out(1, 0.5)',
+        clearProps: 'transform',
+        overwrite: 'auto',
+      });
+      if (spot) gsap.to(spot, { opacity: 0, duration: 0.3, overwrite: 'auto' });
     };
 
     el.addEventListener('mouseenter', onEnter);
