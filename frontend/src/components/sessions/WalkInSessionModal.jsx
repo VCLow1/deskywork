@@ -1,10 +1,11 @@
 // components/sessions/WalkInSessionModal.jsx — Parcours rapide Client sur place (Walk-in) & Chrono serveur (LOT 3)
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { sessionApi, tenantAdminApi } from '../../services/api';
 import { validateTunisianPhone } from '../../utils/tunisianPhone';
 import { DEFAULT_TVA_PCT, computeHTFromTTC } from '../../utils/pricingMath';
 import { computeWalkinBilling } from '../../utils/walkinBilling';
 import { useServerTimer } from '../../hooks/useServerTimer';
+import { useModalMotion } from '../../hooks/useMotionPrimitives';
 import TunisianPhoneInput from '../common/TunisianPhoneInput';
 import Money from '../common/Money';
 
@@ -36,6 +37,9 @@ export default function WalkInSessionModal({
   const [modePaiement, setModePaiement] = useState('cash');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const overlayRef = useRef(null);
+  const panelRef = useRef(null);
+  useModalMotion(isOpen, overlayRef, panelRef, { duration: 0.26 });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -147,8 +151,8 @@ export default function WalkInSessionModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl space-y-4 text-left">
+    <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+      <div ref={panelRef} className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl space-y-4 text-left">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#f95d00]">Chronomètre serveur</p>

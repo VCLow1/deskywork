@@ -1,8 +1,9 @@
 // components/floorplan/FloorPlanBookingView.jsx — Réservation interactive sur plan 2D & synchronisation temps réel
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { floorPlansApi } from '../../services/api';
 import { supabase } from '../../supabaseClient';
 import { useTheme } from '../../context/ThemeContext';
+import { gsap, useGSAP, prefersReducedMotion } from '../../lib/gsap';
 import FloorPlanCanvas from './FloorPlanCanvas';
 import {
   getDefaultTunisSlot,
@@ -89,6 +90,19 @@ export default function FloorPlanBookingView({
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [loading, setLoading] = useState(!initialPlans && !hasExternalPlans);
   const [error, setError] = useState('');
+  const selectionPanelRef = useRef(null);
+
+  useGSAP(
+    () => {
+      if (!selectedItemId || prefersReducedMotion() || !selectionPanelRef.current) return;
+      gsap.fromTo(
+        selectionPanelRef.current,
+        { opacity: 0.72, y: 8, scale: 0.99 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: selectionPanelRef, dependencies: [selectedItemId] }
+  );
 
   useEffect(() => {
     if (Array.isArray(externalPlans)) {
@@ -380,7 +394,8 @@ export default function FloorPlanBookingView({
 
       {/* Panneau de confirmation de sélection */}
       <div
-        className="rounded-2xl border p-4 sm:p-5 shadow-sm transition-all"
+        ref={selectionPanelRef}
+        className="rounded-2xl border p-4 sm:p-5 shadow-sm transition-colors"
         style={boxStyle}
       >
         {!selectedItem ? (

@@ -1,6 +1,8 @@
 // pages/BookingStep1.jsx — Étapes 1 & 2 : Choix du Coworking (Proximité, Recommandés, Partenaires) -> Choix d'Espace (Images & Plan 2D Temps Réel)
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { gsap, useGSAP, prefersReducedMotion } from '../lib/gsap';
+import { useFlipMotion, useStaggerReveal } from '../hooks/useMotionPrimitives';
 import { supabase } from '../supabaseClient';
 import { useSessionUser } from '../hooks/useSessionUser';
 import { useTheme } from '../context/ThemeContext';
@@ -600,6 +602,41 @@ export default function BookingStep1({ session }) {
     return Array.from(types);
   }, [liveData?.spaces]);
 
+  const coworkingPhaseRef = useRef(null);
+  const spacesGridRef = useRef(null);
+  const viewSwitchRef = useRef(null);
+  const viewSwitchMountedRef = useRef(false);
+
+  useStaggerReveal(coworkingPhaseRef, '.gsap-cw-card', [activeCategory, loadingCoworkings], {
+    duration: 0.34,
+    stagger: 0.04,
+    y: 12,
+    enabled: !selectedTenantId && !loadingCoworkings,
+  });
+
+  const captureSpacesFlip = useFlipMotion(
+    spacesGridRef,
+    '[data-flip-space]',
+    [spaceTypeFilter, minCapacityFilter, onlyAvailableSpaces, equipmentFilters.join(','), filteredSpaces.length],
+    { duration: 0.36, stagger: 0.03 }
+  );
+
+  useGSAP(
+    () => {
+      if (!viewSwitchMountedRef.current) {
+        viewSwitchMountedRef.current = true;
+        return;
+      }
+      if (prefersReducedMotion() || !viewSwitchRef.current) return;
+      gsap.fromTo(
+        viewSwitchRef.current,
+        { opacity: 0, y: 10 },
+        { opacity: 1, y: 0, duration: 0.3, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: viewSwitchRef, dependencies: [spaceViewMode, selectedTenantId] }
+  );
+
   // Styles thématiques réutilisables
   const cardBg = dark ? '#181715' : '#ffffff';
   const cardBorder = dark ? 'rgba(255,255,255,0.09)' : 'rgba(16,15,13,0.08)';
@@ -627,7 +664,7 @@ export default function BookingStep1({ session }) {
             handleSelectCoworking(c);
           }
         }}
-        className="group rounded-3xl overflow-hidden flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-2xl"
+        className="group rounded-3xl overflow-hidden flex flex-col justify-between cursor-pointer transition-all duration-300 hover:-translate-y-1.5 hover:shadow-2xl gsap-cw-card"
         style={{
           backgroundColor: cardBg,
           border: `1px solid ${c.is_featured ? 'rgba(249,93,0,0.45)' : cardBorder}`,
@@ -1166,7 +1203,7 @@ export default function BookingStep1({ session }) {
               </button>
             </div>
           ) : activeCategory === 'priority' ? (
-            <div className="space-y-10">
+            <div ref={coworkingPhaseRef} className="space-y-10">
               {/* 1. Plus proches */}
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1278,7 +1315,7 @@ export default function BookingStep1({ session }) {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div ref={coworkingPhaseRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {(activeCategory === 'nearby'
                 ? categorizedSections.nearbyList
                 : activeCategory === 'recommended'
@@ -1597,35 +1634,37 @@ export default function BookingStep1({ session }) {
               ))}
             </div>
           ) : spaceViewMode === 'plan' && (liveData?.floor_plans?.length || 0) > 0 ? (
-            <FloorPlanBookingView
-              tenantId={selectedTenantId}
-              externalPlans={liveData.floor_plans}
-              controlledDate={activeSlot.date}
-              controlledStart={activeSlot.start}
-              controlledEnd={activeSlot.end}
-              hideSlotBar={true}
-              onReserve={({ espaceId, uniteId, itemId, itemLabel, date, start, end }) => {
-                const qs = new URLSearchParams({
-                  espaceId,
-                  date,
-                  start,
-                  end,
-                  ...(uniteId ? { uniteId } : {}),
-                  itemId: itemId || '',
-                  itemLabel: itemLabel || '',
-                }).toString();
-                navigate(`/book/step3?${qs}`);
-              }}
-            />
+            <div ref={viewSwitchRef}>
+              <FloorPlanBookingView
+                tenantId={selectedTenantId}
+                externalPlans={liveData.floor_plans}
+                controlledDate={activeSlot.date}
+                controlledStart={activeSlot.start}
+                controlledEnd={activeSlot.end}
+                hideSlotBar={true}
+                onReserve={({ espaceId, uniteId, itemId, itemLabel, date, start, end }) => {
+                  const qs = new URLSearchParams({
+                    espaceId,
+                    date,
+                    start,
+                    end,
+                    ...(uniteId ? { uniteId } : {}),
+                    itemId: itemId || '',
+                    itemLabel: itemLabel || '',
+                  }).toString();
+                  navigate(`/book/step3?${qs}`);
+                }}
+              />
+            </div>
           ) : (
-            <div className="space-y-5">
+            <div ref={viewSwitchRef} className="space-y-5">
               {/* Filtres complets : type, capacité, équipements & disponibles uniquement */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setSpaceTypeFilter('all')}
+                      onClick={() => { captureSpacesFlip(); setSpaceTypeFilter('all'); }}
                       className="px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-all"
                       style={{
                         backgroundColor: spaceTypeFilter === 'all' ? '#f95d00' : cardBg,
@@ -1639,7 +1678,7 @@ export default function BookingStep1({ session }) {
                       <button
                         key={tp}
                         type="button"
-                        onClick={() => setSpaceTypeFilter(tp)}
+                        onClick={() => { captureSpacesFlip(); setSpaceTypeFilter(tp); }}
                         className="px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-all"
                         style={{
                           backgroundColor: spaceTypeFilter === tp ? '#f95d00' : cardBg,
@@ -1655,7 +1694,7 @@ export default function BookingStep1({ session }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={minCapacityFilter}
-                      onChange={(e) => setMinCapacityFilter(Number(e.target.value) || 0)}
+                      onChange={(e) => { captureSpacesFlip(); setMinCapacityFilter(Number(e.target.value) || 0); }}
                       aria-label="Capacité minimale"
                       className="px-3 py-2 rounded-full text-xs font-bold outline-none cursor-pointer"
                       style={{ backgroundColor: cardBg, color: textMain, border: `1px solid ${cardBorder}` }}
@@ -1669,7 +1708,7 @@ export default function BookingStep1({ session }) {
 
                     <button
                       type="button"
-                      onClick={() => setOnlyAvailableSpaces((v) => !v)}
+                      onClick={() => { captureSpacesFlip(); setOnlyAvailableSpaces((v) => !v); }}
                       className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
                       style={{
                         backgroundColor: onlyAvailableSpaces ? '#10b981' : cardBg,
@@ -1692,11 +1731,12 @@ export default function BookingStep1({ session }) {
                       <button
                         key={eq}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          captureSpacesFlip();
                           setEquipmentFilters((prev) =>
                             prev.includes(eq) ? prev.filter((x) => x !== eq) : [...prev, eq]
-                          )
-                        }
+                          );
+                        }}
                         className="px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors"
                         style={{
                           backgroundColor: activeEq ? '#f95d00' : subtleBg,
@@ -1721,7 +1761,7 @@ export default function BookingStep1({ session }) {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div ref={spacesGridRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {filteredSpaces.map((space) => {
                     const isFree = space.live_status === 'free' || space.live_status === 'limited';
                     const isLimited = space.live_status === 'limited';
@@ -1732,6 +1772,7 @@ export default function BookingStep1({ session }) {
                     return (
                       <div
                         key={space.id}
+                        data-flip-space="true"
                         className="group rounded-3xl overflow-hidden flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
                         style={{
                           backgroundColor: cardBg,

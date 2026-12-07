@@ -1,7 +1,7 @@
 // components/packs/PackDetailPanel.jsx — Panneau riche, fluide et animé présentant les détails
 // d'un pack DESKYWORK - VC LOW après sélection : récapitulatif financier, capacités, modules inclus,
 // feuille de route « Et après ? » et FAQ repliable.
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { PLANS, DEFAULT_TVA_PCT, computeTTC, roundMillime } from '../../config/plans';
 import {
   PACK_ACCENTS,
@@ -13,6 +13,7 @@ import {
 } from '../../config/packUi';
 import Money from '../common/Money';
 import { formatPrice } from '../../utils/format';
+import { gsap, useGSAP, prefersReducedMotion } from '../../lib/gsap';
 
 const DETAIL_TABS = [
   { key: 'overview', label: 'Ce qui est inclus', icon: 'check_circle' },
@@ -34,6 +35,55 @@ export default function PackDetailPanel({
 }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [openFaq, setOpenFaq] = useState(0);
+  const panelRef = useRef(null);
+  const tabBodyRef = useRef(null);
+  const priceBoxRef = useRef(null);
+  const isTabMountedRef = useRef(false);
+  const isCycleMountedRef = useRef(false);
+
+  useGSAP(
+    () => {
+      if (prefersReducedMotion() || !panelRef.current) return;
+      gsap.fromTo(
+        panelRef.current,
+        { opacity: 0, y: 16 },
+        { opacity: 1, y: 0, duration: 0.36, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: panelRef, dependencies: [planKey] }
+  );
+
+  useGSAP(
+    () => {
+      if (!isTabMountedRef.current) {
+        isTabMountedRef.current = true;
+        return;
+      }
+      if (prefersReducedMotion() || !tabBodyRef.current) return;
+      gsap.fromTo(
+        tabBodyRef.current,
+        { opacity: 0, y: 8 },
+        { opacity: 1, y: 0, duration: 0.24, ease: 'power2.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: panelRef, dependencies: [activeTab] }
+  );
+
+  useGSAP(
+    () => {
+      if (!isCycleMountedRef.current) {
+        isCycleMountedRef.current = true;
+        return;
+      }
+      if (prefersReducedMotion() || !priceBoxRef.current) return;
+      gsap.fromTo(
+        priceBoxRef.current,
+        { opacity: 0, y: 8 },
+        { opacity: 1, y: 0, duration: 0.26, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: panelRef, dependencies: [billingCycle] }
+  );
 
   const plan = PLANS[planKey] || PLANS.pro;
   const accent = PACK_ACCENTS[plan.key] || PACK_ACCENTS.essentiel;
@@ -61,7 +111,8 @@ export default function PackDetailPanel({
 
   return (
     <div
-      className={`rounded-3xl border overflow-hidden transition-all duration-300 shadow-sm ${className}`}
+      ref={panelRef}
+      className={`rounded-3xl border overflow-hidden transition-colors duration-300 shadow-sm ${className}`}
       style={{
         borderColor: isPro ? 'rgba(249,93,0,0.45)' : 'rgba(16,15,13,0.12)',
         background: '#ffffff',
@@ -185,7 +236,7 @@ export default function PackDetailPanel({
             )}
 
             {isCustom ? (
-              <div>
+              <div ref={priceBoxRef}>
                 <p className="font-sora font-extrabold text-2xl" style={{ color: '#f95d00' }}>
                   À la carte / Sur devis
                 </p>
@@ -194,7 +245,7 @@ export default function PackDetailPanel({
                 </p>
               </div>
             ) : (
-              <div className="space-y-1">
+              <div ref={priceBoxRef} className="space-y-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <span
                     className="font-sora font-extrabold text-2xl sm:text-3xl"
@@ -266,7 +317,7 @@ export default function PackDetailPanel({
       </div>
 
       {/* Corps des onglets */}
-      <div className={compact ? 'p-4 sm:p-5' : 'p-5 sm:p-7'}>
+      <div ref={tabBodyRef} className={compact ? 'p-4 sm:p-5' : 'p-5 sm:p-7'}>
         {activeTab === 'overview' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {Object.entries(groupedModules).map(([groupName, items]) => (

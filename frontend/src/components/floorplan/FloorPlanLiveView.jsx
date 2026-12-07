@@ -1,9 +1,10 @@
 // components/floorplan/FloorPlanLiveView.jsx — Occupation en direct Admin/Staff (Africa/Tunis + Supabase Realtime)
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { floorPlansApi, sessionApi, paymentApi } from '../../services/api';
 import { useTheme } from '../../context/ThemeContext';
+import { gsap, useGSAP, prefersReducedMotion } from '../../lib/gsap';
 import FloorPlanCanvas from './FloorPlanCanvas';
 import {
   getItemTypeMeta,
@@ -28,6 +29,19 @@ export default function FloorPlanLiveView({ onToast, onError }) {
   const [serverDriftMs, setServerDriftMs] = useState(0);
   const [collectMode, setCollectMode] = useState('cash');
   const [statusModalUnit, setStatusModalUnit] = useState(null);
+  const detailPanelRef = useRef(null);
+
+  useGSAP(
+    () => {
+      if (!selectedItemId || prefersReducedMotion() || !detailPanelRef.current) return;
+      gsap.fromTo(
+        detailPanelRef.current,
+        { opacity: 0.72, y: 8 },
+        { opacity: 1, y: 0, duration: 0.26, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: detailPanelRef, dependencies: [selectedItemId] }
+  );
 
   const loadLive = useCallback(async (planIdOverride = null, silent = false) => {
     try {
@@ -350,7 +364,7 @@ export default function FloorPlanLiveView({ onToast, onError }) {
         />
 
         {/* Panneau latéral détaillé */}
-        <div className={`${cardCls} space-y-4`}>
+        <div ref={detailPanelRef} className={`${cardCls} space-y-4`}>
           <h3 className="font-sora font-bold text-sm flex items-center gap-2 border-b border-outline-variant/15 pb-3">
             <span className="material-symbols-outlined text-secondary" style={{ fontSize: 18 }}>sensors</span>
             Détail poste / salle en direct

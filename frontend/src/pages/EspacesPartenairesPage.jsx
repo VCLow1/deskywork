@@ -1,7 +1,7 @@
 // pages/EspacesPartenairesPage.jsx — Parcours partenaire B2B fluide en 2 étapes :
 // Étape 1 : Choix du pack (Essentiel / Pro / Premium Sur Devis) + panneau détaillé dynamique
 // Étape 2 : Informations de l'établissement (ou Simulateur À la Carte si Premium Sur Devis)
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import { guestApi } from '../services/api/guests';
@@ -11,6 +11,7 @@ import Money from '../components/common/Money';
 import { formatPrice } from '../utils/format';
 import PackDetailPanel from '../components/packs/PackDetailPanel';
 import PremiumQuoteSimulator from '../components/landing/PremiumQuoteSimulator';
+import { gsap, useGSAP, scrollToSection, prefersReducedMotion } from '../lib/gsap';
 
 const TUNISIA_CITIES = [
   'Tunis', 'Ariana', 'Ben Arous', 'Manouba', 'Nabeul', 'Hammamet',
@@ -60,6 +61,41 @@ export default function EspacesPartenairesPage({ session }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
 
+  const pageRef = useRef(null);
+  const cardsGridRef = useRef(null);
+  const billingMountedRef = useRef(false);
+
+  useGSAP(
+    () => {
+      if (prefersReducedMotion() || !pageRef.current) return;
+      const cards = gsap.utils.toArray('.gsap-partner-pack-card', pageRef.current);
+      if (cards.length) {
+        gsap.fromTo(
+          cards,
+          { opacity: 0, y: 20 },
+          { opacity: 1, y: 0, duration: 0.42, stagger: 0.08, ease: 'power3.out', clearProps: 'transform,opacity' }
+        );
+      }
+    },
+    { scope: pageRef, dependencies: [step, Boolean(success)] }
+  );
+
+  useGSAP(
+    () => {
+      if (!billingMountedRef.current) {
+        billingMountedRef.current = true;
+        return;
+      }
+      if (prefersReducedMotion() || !pageRef.current) return;
+      gsap.fromTo(
+        '.gsap-partner-price',
+        { opacity: 0, y: 8 },
+        { opacity: 1, y: 0, duration: 0.26, stagger: 0.04, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: pageRef, dependencies: [billingCycle] }
+  );
+
   const selectedPlan = PLANS[form.pack_saas] || PLANS.pro;
   const isCustom = selectedPlan.key === 'premium_custom';
   const isQuarterly = billingCycle === 'quarterly';
@@ -76,7 +112,7 @@ export default function EspacesPartenairesPage({ session }) {
     setError('');
     setStep(nextStep);
     if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToSection('top', { duration: 0.55 });
     }
   };
 
@@ -99,7 +135,7 @@ export default function EspacesPartenairesPage({ session }) {
       };
       const res = await guestApi.submitPartnerRequest(payload);
       setSuccess(res);
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (typeof window !== 'undefined') scrollToSection('top', { duration: 0.55 });
     } catch (err) {
       setError(err.message || 'Impossible d’envoyer la demande.');
     } finally {
@@ -108,7 +144,7 @@ export default function EspacesPartenairesPage({ session }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#f6f4f1] font-inter text-[#100f0d]">
+    <div ref={pageRef} className="min-h-screen bg-[#f6f4f1] font-inter text-[#100f0d]">
       <Navbar session={session} activeLink="/espaces-partenaires" />
 
       <main className="mx-auto max-w-6xl px-4 pb-20 pt-28 sm:px-6">
@@ -232,7 +268,7 @@ export default function EspacesPartenairesPage({ session }) {
             </div>
 
             {/* 3 cartes de sélection rapide */}
-            <div className="grid gap-4 md:grid-cols-3">
+            <div ref={cardsGridRef} className="grid gap-4 md:grid-cols-3">
               {PACK_CARDS.map((card) => {
                 const p = PLANS[card.key];
                 const active = form.pack_saas === card.key;
@@ -246,7 +282,7 @@ export default function EspacesPartenairesPage({ session }) {
                     type="button"
                     aria-pressed={active}
                     onClick={() => selectPack(card.key)}
-                    className="rounded-3xl p-5 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between relative"
+                    className="rounded-3xl p-5 text-left transition-colors duration-200 cursor-pointer flex flex-col justify-between relative gsap-partner-pack-card"
                     style={{
                       backgroundColor: active ? '#ffffff' : 'rgba(255,255,255,0.78)',
                       border: active ? '2px solid #f95d00' : '1.5px solid rgba(16,15,13,0.1)',
@@ -283,7 +319,7 @@ export default function EspacesPartenairesPage({ session }) {
                       <h3 className="font-sora font-bold text-lg text-[#100f0d]">{p.name}</h3>
                       <p className="text-xs text-stone-600 mt-0.5 min-h-[34px]">{p.tagline}</p>
 
-                      <div className="my-3.5">
+                      <div className="my-3.5 gsap-partner-price">
                         {cardCustom ? (
                           <p className="font-sora font-extrabold text-2xl text-[#f95d00]">Sur devis</p>
                         ) : (

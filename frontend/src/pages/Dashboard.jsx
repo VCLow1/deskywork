@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useStaggerReveal } from '../hooks/useMotionPrimitives';
 import { supabase } from '../supabaseClient';
 import {
   memberApi,
@@ -71,9 +72,7 @@ const SPACE_TYPE_LABELS = {
 };
 
 const styleSheet = `
-@keyframes bento-fade-in { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
 @keyframes pulse-dot { 0%,100% { opacity:1; } 50% { opacity:.45; } }
-.bento-card { animation: bento-fade-in .4s ease-out both; }
 .pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
 .progress-ring__circle {
   transition: stroke-dashoffset .4s ease;
@@ -100,6 +99,7 @@ function greeting() {
 export default function Dashboard({ session }) {
   const navigate = useNavigate();
   const { userId, email, metadata } = useSessionUser(session);
+  const bentoRootRef = useRef(null);
 
   const [profile, setProfile] = useState(() =>
     userId ? { id: userId, email, role: metadata.role || 'member', prenom: metadata.prenom || '', nom: metadata.nom || '', ...metadata } : null
@@ -440,6 +440,13 @@ export default function Dashboard({ session }) {
     navigate('/');
   };
 
+  useStaggerReveal(bentoRootRef, '.bento-card', [loading], {
+    duration: 0.35,
+    stagger: 0.05,
+    y: 10,
+    enabled: !loading,
+  });
+
   if (loading) {
     return (
       <PortalLayout profile={profile} onLogout={handleLogout}>
@@ -462,6 +469,7 @@ export default function Dashboard({ session }) {
   return (
     <PortalLayout profile={profile} onLogout={handleLogout}>
       <style>{styleSheet}</style>
+      <div ref={bentoRootRef}>
 
       {/* En-tête Accueil */}
       <header className="mb-5 bento-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1098,6 +1106,7 @@ export default function Dashboard({ session }) {
           </div>
         </div>
       )}
+      </div>
     </PortalLayout>
   );
 }

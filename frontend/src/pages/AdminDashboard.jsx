@@ -19,6 +19,7 @@ import AIReportPanel from '../components/dashboard/AIReportPanel';
 import { useSessionUser } from '../hooks/useSessionUser';
 import { useTheme } from '../context/ThemeContext';
 import { useServerTimer } from '../hooks/useServerTimer';
+import { useStaggerReveal } from '../hooks/useMotionPrimitives';
 import {
   DEFAULT_PERIOD, periodWindow, windowLabel, trendBadge, CHART_COLORS, inWindow,
 } from '../utils/dashboardPeriod';
@@ -34,23 +35,9 @@ const REFRESH_SESSIONS_MS = 30_000; // Sessions live  : 30s
 
 // ─── Animations CSS pures légères ───────────────────────────────────────────
 const DASH_ANIMATIONS = `
-@keyframes dashFadeUp {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes dashScaleIn {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
-}
 @keyframes dashBarGrow {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
-}
-.dash-enter {
-  animation: dashFadeUp 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.dash-scale-enter {
-  animation: dashScaleIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .dash-bar-grow {
   transform-origin: left center;
@@ -796,6 +783,14 @@ export default function AdminDashboard({ session }) {
 
   const cardShadow = dark ? '0 8px 24px rgba(0,0,0,0.35)' : '0 6px 20px rgba(16,35,63,0.06)';
   const welcomeText = greeting();
+  const dashRootRef = useRef(null);
+
+  useStaggerReveal(dashRootRef, '.dash-enter', [loading], {
+    duration: 0.36,
+    stagger: 0.045,
+    y: 12,
+    enabled: !loading,
+  });
 
   if (loading) {
     return (
@@ -819,6 +814,7 @@ export default function AdminDashboard({ session }) {
   return (
     <PortalLayout profile={profile} onLogout={handleLogout}>
       <style>{DASH_ANIMATIONS}</style>
+      <div ref={dashRootRef}>
 
       {/* ── 1. Hero Command Header ───────────────────────────────────────── */}
       <header
@@ -1906,6 +1902,7 @@ export default function AdminDashboard({ session }) {
           </div>
         </div>
       </section>
+      </div>
     </PortalLayout>
   );
 }

@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useStaggerReveal } from '../hooks/useMotionPrimitives';
 import { supabase } from '../supabaseClient';
 import { bookingApi, paymentApi, sessionApi, tenantAdminApi } from '../services/api';
 import { useSessionUser } from '../hooks/useSessionUser';
@@ -92,6 +93,22 @@ export default function AdminReservations({ session }) {
 
   const initialPersonneId = searchParams.get('personne_id') || '';
   const isManager = ['admin', 'super_admin'].includes(String(profile?.role || '').toLowerCase());
+  const statsGridRef = useRef(null);
+  const tbodyRef = useRef(null);
+
+  useStaggerReveal(statsGridRef, '.gsap-resa-kpi', [loading, hubTab], {
+    duration: 0.32,
+    stagger: 0.05,
+    y: 10,
+    enabled: !loading && hubTab === 'list',
+  });
+
+  useStaggerReveal(tbodyRef, '.gsap-resa-row', [loading, hubTab, filterStatut, filterEspace, searchQuery, currentPage], {
+    duration: 0.28,
+    stagger: 0.025,
+    y: 8,
+    enabled: !loading && hubTab === 'list',
+  });
 
   const navigate = useNavigate();
 
@@ -385,8 +402,8 @@ export default function AdminReservations({ session }) {
           )}
 
           {/* Cartes de statistiques */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm">
+          <div ref={statsGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm gsap-resa-kpi">
               <div className="flex items-center justify-between text-on-surface-variant mb-2">
                 <span className="text-xs font-semibold uppercase tracking-wider">Total</span>
                 <span className="material-symbols-outlined text-primary/60" style={{ fontSize: 20 }}>receipt_long</span>
@@ -395,7 +412,7 @@ export default function AdminReservations({ session }) {
               <p className="text-xs text-on-surface-variant mt-1">Toutes réservations</p>
             </div>
 
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm gsap-resa-kpi">
               <div className="flex items-center justify-between text-amber-600 mb-2">
                 <span className="text-xs font-semibold uppercase tracking-wider">En attente</span>
                 <span className="material-symbols-outlined" style={{ fontSize: 20 }}>hourglass_top</span>
@@ -404,7 +421,7 @@ export default function AdminReservations({ session }) {
               <p className="text-xs text-on-surface-variant mt-1">À confirmer</p>
             </div>
 
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm gsap-resa-kpi">
               <div className="flex items-center justify-between text-emerald-600 mb-2">
                 <span className="text-xs font-semibold uppercase tracking-wider">Confirmées</span>
                 <span className="material-symbols-outlined" style={{ fontSize: 20 }}>check_circle</span>
@@ -413,7 +430,7 @@ export default function AdminReservations({ session }) {
               <p className="text-xs text-on-surface-variant mt-1">Validées sur l'agenda</p>
             </div>
 
-            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm">
+            <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/15 shadow-sm gsap-resa-kpi">
               <div className="flex items-center justify-between text-secondary mb-2">
                 <span className="text-xs font-semibold uppercase tracking-wider">Aujourd'hui</span>
                 <span className="material-symbols-outlined" style={{ fontSize: 20 }}>today</span>
@@ -500,7 +517,7 @@ export default function AdminReservations({ session }) {
                     <th className="py-3 px-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-outline-variant/10 text-xs sm:text-sm">
+                <tbody ref={tbodyRef} className="divide-y divide-outline-variant/10 text-xs sm:text-sm">
                   {filteredBookings.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-12 px-4 text-center text-on-surface-variant">
@@ -539,7 +556,7 @@ export default function AdminReservations({ session }) {
                       const ownerId = b.user_id || b.guest_id || null;
 
                       return (
-                        <tr key={b.id} className={`hover:bg-surface-container-low/40 transition-colors ${b.archived_at ? 'opacity-60 bg-slate-50/70' : ''}`}>
+                        <tr key={b.id} className={`hover:bg-surface-container-low/40 transition-colors gsap-resa-row ${b.archived_at ? 'opacity-60 bg-slate-50/70' : ''}`}>
                           {/* Membre / Invité */}
                           <td className="py-2.5 px-3.5">
                             <div className="flex items-center gap-2.5">

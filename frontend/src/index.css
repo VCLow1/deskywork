@@ -936,3 +936,17 @@ a:hover.hover\:underline,
     box-shadow: 0 2px 14px rgba(249, 93, 0, 0.9);
   }
 }
+
+/* ── GSAP Motion & Accessibilité (prefers-reduced-motion) ── */
+.gsap-gpu {
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

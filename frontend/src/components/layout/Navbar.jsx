@@ -3,6 +3,13 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { useTheme } from '../../context/ThemeContext';
 import { useLanguage } from '../../context/LanguageContext';
+import {
+  gsap,
+  ScrollTrigger,
+  useGSAP,
+  scrollToSection,
+  prefersReducedMotion,
+} from '../../lib/gsap';
 import logoDark from '../../assets/images/logo-deskywork-dark.png';
 import logoLight from '../../assets/images/logo-deskywork-light.png';
 
@@ -24,13 +31,80 @@ export default function Navbar({ session, activeLink = '', transparent = false }
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const navRef = useRef(null);
+  const logoImgRef = useRef(null);
   const dropdownRef = useRef(null);
+  const dropdownPaneRef = useRef(null);
+  const mobileMenuRef = useRef(null);
 
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40);
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+  // Entrée navbar au chargement + détection scroll fluide via ScrollTrigger
+  useGSAP(
+    () => {
+      if (!prefersReducedMotion() && navRef.current) {
+        gsap.fromTo(
+          navRef.current,
+          { y: -20, opacity: 0 },
+          {
+            y: 0,
+            opacity: 1,
+            duration: 0.55,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          }
+        );
+      }
+
+      ScrollTrigger.create({
+        start: 40,
+        end: 'max',
+        onEnter: () => setScrolled(true),
+        onLeaveBack: () => setScrolled(false),
+      });
+    },
+    { scope: navRef, dependencies: [] }
+  );
+
+  // Micro-transition GPU du logo lors de la compression au scroll
+  useGSAP(
+    () => {
+      if (prefersReducedMotion() || !logoImgRef.current) return;
+      gsap.to(logoImgRef.current, {
+        scale: scrolled ? 0.92 : 1,
+        duration: 0.3,
+        ease: 'power3.out',
+        transformOrigin: 'left center',
+      });
+    },
+    { scope: navRef, dependencies: [scrolled] }
+  );
+
+  // Ouverture animée du menu déroulant Plus
+  useGSAP(
+    () => {
+      if (!dropdownOpen || !dropdownPaneRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        dropdownPaneRef.current,
+        { opacity: 0, y: -8, scale: 0.97 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: navRef, dependencies: [dropdownOpen] }
+  );
+
+  // Stagger léger des liens du tiroir mobile à l'ouverture
+  useGSAP(
+    () => {
+      if (!menuOpen || !mobileMenuRef.current || prefersReducedMotion()) return;
+      const items = gsap.utils.toArray('.mob-link, .mob-actions > *', mobileMenuRef.current);
+      if (!items.length) return;
+      gsap.fromTo(
+        items,
+        { opacity: 0, x: -10 },
+        { opacity: 1, x: 0, duration: 0.24, stagger: 0.03, ease: 'power2.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: navRef, dependencies: [menuOpen] }
+  );
 
   useEffect(() => {
     const onResize = () => { if (window.innerWidth >= 992) setMenuOpen(false); };
@@ -79,9 +153,7 @@ export default function Navbar({ session, activeLink = '', transparent = false }
         e.preventDefault();
         const el = document.getElementById(hashId) || (hashId === 'partenaires' ? document.getElementById('entreprises') : null);
         if (el) {
-          const yOffset = -85;
-          const y = el.getBoundingClientRect().top + window.pageYOffset + yOffset;
-          window.scrollTo({ top: y, behavior: 'smooth' });
+          scrollToSection(el, { offsetY: 85, duration: 0.85, ease: 'power3.out' });
         }
       }
     }
@@ -97,19 +169,33 @@ export default function Navbar({ session, activeLink = '', transparent = false }
           position: fixed;
           top: 0; left: 0; right: 0;
           z-index: 1000;
-          transition: background .3s ease, box-shadow .3s ease, backdrop-filter .3s;
+          transition: background .32s ease, box-shadow .32s ease, backdrop-filter .32s ease, border-color .32s ease;
         }
         .ec-navbar.solid {
-          background: rgba(255,255,255,0.96);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          box-shadow: 0 2px 20px rgba(0,13,35,.08);
+          background: rgba(255,255,255,0.94);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          box-shadow: 0 4px 24px rgba(0,13,35,.08);
           border-bottom: 1px solid rgba(0,13,35,.06);
         }
+        .ec-navbar.nav-compact.solid {
+          background: rgba(255,255,255,0.88);
+          backdrop-filter: blur(22px);
+          -webkit-backdrop-filter: blur(22px);
+          box-shadow: 0 10px 30px rgba(0,13,35,.1);
+          border-bottom: 1px solid rgba(249,93,0,.14);
+        }
         .dark .ec-navbar.solid {
-          background: rgba(16,15,13,0.94);
+          background: rgba(16,15,13,0.92);
           box-shadow: 0 2px 24px rgba(0,0,0,0.45);
           border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+        .dark .ec-navbar.nav-compact.solid {
+          background: rgba(16,15,13,0.84);
+          backdrop-filter: blur(22px);
+          -webkit-backdrop-filter: blur(22px);
+          box-shadow: 0 10px 32px rgba(0,0,0,0.58);
+          border-bottom: 1px solid rgba(249,93,0,0.22);
         }
         .ec-navbar.transparent-nav {
           background: transparent;
@@ -149,11 +235,16 @@ export default function Navbar({ session, activeLink = '', transparent = false }
         .ec-navbar .nav-bar {
           display: flex;
           align-items: center;
-          height: 76px;
+          min-height: 76px;
+          padding: 6px 0;
           gap: 16px;
+          transition: padding .28s ease;
+        }
+        .ec-navbar.nav-compact .nav-bar {
+          padding: 2px 0;
         }
         @media (max-width: 991px) {
-          .ec-navbar .nav-bar { height: 68px; }
+          .ec-navbar .nav-bar { min-height: 68px; padding: 4px 0; }
         }
 
         /* ── Desktop link list ── */
@@ -476,17 +567,17 @@ export default function Navbar({ session, activeLink = '', transparent = false }
         }
       `}</style>
 
-      <nav className={`ec-navbar ${isScrolledOrSolid ? 'solid' : 'transparent-nav'}`}>
+      <nav ref={navRef} className={`ec-navbar ${isScrolledOrSolid ? 'solid' : 'transparent-nav'} ${scrolled ? 'nav-compact' : ''}`}>
         <div className="nav-inner">
           <div className="nav-bar">
             {/* 1. Logo DESKYWORK */}
             <Link
               to="/"
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              onClick={() => scrollToSection('top', { duration: 0.75 })}
               style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', flexShrink: 0 }}
               title="DeskyWork · Accueil"
             >
-              <img src={logoSrc} alt="DeskyWork" className="brand-logo-img" />
+              <img ref={logoImgRef} src={logoSrc} alt="DeskyWork" className="brand-logo-img" />
             </Link>
 
             {/* 2. 4 Liens principaux visibles + 3. Dropdown Plus */}
@@ -520,7 +611,7 @@ export default function Navbar({ session, activeLink = '', transparent = false }
                 </button>
 
                 {dropdownOpen && (
-                  <div className="dropdown-menu-pane">
+                  <div ref={dropdownPaneRef} className="dropdown-menu-pane">
                     {dropdownNavLinks.map(({ to, label, icon }) => (
                       <Link
                         key={to}
@@ -638,7 +729,7 @@ export default function Navbar({ session, activeLink = '', transparent = false }
           </div>
 
           {/* Tiroir Mobile */}
-          <div className={`ec-mobile-menu ${menuOpen ? 'open' : ''}`} role="navigation" aria-label="Menu mobile">
+          <div ref={mobileMenuRef} className={`ec-mobile-menu ${menuOpen ? 'open' : ''}`} role="navigation" aria-label="Menu mobile">
             {primaryNavLinks.map(({ to, label }) => (
               <Link
                 key={to}

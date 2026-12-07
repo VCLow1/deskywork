@@ -5,6 +5,8 @@ import BrandLogo from './BrandLogo';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../supabaseClient';
 import { getStableAvatarColor } from '../../utils/format';
+import { gsap, useGSAP, prefersReducedMotion } from '../../lib/gsap';
+import { useDrawerMotion } from '../../hooks/useMotionPrimitives';
 import { joinUser, onNotificationCreated, onNotificationChanged } from '../../services/socket';
 import { memberPortalApi, tenantAdminApi } from '../../services/api';
 import {
@@ -445,9 +447,51 @@ export default function PortalLayout({ children, profile, onLogout }) {
   const notifRef = useRef(null);
   const searchRef = useRef(null);
   const quickNewRef = useRef(null);
+  const notifPaneRef = useRef(null);
+  const profilePaneRef = useRef(null);
+  const sidebarDrawerRef = useRef(null);
+  const mainViewRef = useRef(null);
   const seenNotifIdsRef = useRef(new Set());
   const initialNotifsLoadedRef = useRef(false);
   const bellTimerRef = useRef(null);
+
+  useDrawerMotion(mobileMenuOpen, sidebarDrawerRef, { x: -28, duration: 0.28 });
+
+  useGSAP(
+    () => {
+      if (!notifOpen || !notifPaneRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        notifPaneRef.current,
+        { opacity: 0, y: -8, scale: 0.96 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { dependencies: [notifOpen] }
+  );
+
+  useGSAP(
+    () => {
+      if (!dropdownOpen || !profilePaneRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        profilePaneRef.current,
+        { opacity: 0, y: -8, scale: 0.96 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: 'power3.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { dependencies: [dropdownOpen] }
+  );
+
+  useGSAP(
+    () => {
+      if (prefersReducedMotion() || !mainViewRef.current) return;
+      gsap.fromTo(
+        mainViewRef.current,
+        { opacity: 0, y: 8 },
+        { opacity: 1, y: 0, duration: 0.28, ease: 'power2.out', clearProps: 'transform,opacity' }
+      );
+    },
+    { scope: mainViewRef, dependencies: [location.pathname] }
+  );
   const roleRef = useRef(profile?.role);
   roleRef.current = profile?.role;
   const [globalQuery, setGlobalQuery] = useState('');
@@ -1295,6 +1339,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
             {/* POP-UP NOTIFICATIONS */}
             {notifOpen && (
               <div
+                ref={notifPaneRef}
                 style={{
                   position: 'fixed',
                   top: 68,
@@ -1306,7 +1351,6 @@ export default function PortalLayout({ children, profile, onLogout }) {
                   border: dark ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(16,15,13,0.08)',
                   boxShadow: dark ? '0 16px 40px rgba(0,0,0,0.6)' : '0 16px 40px rgba(16,15,13,0.15)',
                   zIndex: 100, overflow: 'hidden',
-                  animation: 'popDropdown 0.2s ease-out both',
                 }}
               >
                 <style>{`
@@ -1501,6 +1545,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
             {/* === MENU DÉROULANT DU PROFIL === */}
             {dropdownOpen && (
               <div
+                ref={profilePaneRef}
                 style={{
                   position: 'fixed',
                   top: 68,
@@ -1513,7 +1558,6 @@ export default function PortalLayout({ children, profile, onLogout }) {
                   boxShadow: dark ? '0 16px 40px rgba(0,0,0,0.6)' : '0 16px 40px rgba(16,15,13,0.15)',
                   padding: '16px',
                   zIndex: 100,
-                  animation: 'popDropdown 0.2s ease-out both',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 14, marginBottom: 12, borderBottom: dark ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(16,15,13,0.08)' }}>
@@ -1702,6 +1746,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
 
         {/* Sidebar (Desktop réductible en icônes + Mobile Drawer) */}
         <aside
+          ref={sidebarDrawerRef}
           className={`portal-sidebar ${mobileMenuOpen ? 'portal-sidebar-open' : 'portal-sidebar-desktop'}`}
           style={{
             flexDirection: 'column',
@@ -1884,7 +1929,7 @@ export default function PortalLayout({ children, profile, onLogout }) {
             {isCurrentRouteLocked ? (
               <ModuleLockedWall moduleKey={currentRouteModuleKey} entitlements={tenantEntitlements} />
             ) : (
-              children
+              <div ref={mainViewRef}>{children}</div>
             )}
           </div>
         </main>

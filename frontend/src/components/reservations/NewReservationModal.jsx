@@ -1,9 +1,10 @@
 // components/reservations/NewReservationModal.jsx — Modale 11 étapes complète Admin Réservations (LOT 3)
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { bookingApi, tenantAdminApi } from '../../services/api';
 import { formatDateDMY, tunisLocalToISO, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, getNextAvailableTunisTimeSlot } from '../../utils/format';
 import { normalizeTunisianPhone, validateTunisianPhone } from '../../utils/tunisianPhone';
 import { DEFAULT_TVA_PCT, computeTTC, computeHTFromTTC, roundMillime } from '../../utils/pricingMath';
+import { useModalMotion } from '../../hooks/useMotionPrimitives';
 import TunisianPhoneInput from '../common/TunisianPhoneInput';
 import Money from '../common/Money';
 
@@ -34,6 +35,9 @@ export default function NewReservationModal({
   initialDate = '',
 }) {
   const isManager = ['admin', 'super_admin'].includes(String(userRole || '').toLowerCase());
+  const overlayRef = useRef(null);
+  const panelRef = useRef(null);
+  useModalMotion(isOpen, overlayRef, panelRef, { duration: 0.26 });
   const todayYmd = getTodayTunisYmd();
   const defaultTodayStart = useMemo(() => {
     const nextSlot = getNextAvailableTunisTimeSlot(30);
@@ -283,8 +287,9 @@ export default function NewReservationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4 backdrop-blur-xs">
+    <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4 backdrop-blur-xs">
       <form
+        ref={panelRef}
         onSubmit={handleSubmit}
         className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl space-y-5 text-left"
       >
