@@ -351,7 +351,7 @@ async function listUsers(req, res) {
 
   let query = supabaseAdmin
     .from('profiles')
-    .select('id, nom, prenom, email, role, statut_compte, tenant_id, created_at, updated_at, tenants!tenant_id(nom, slug)', { count: 'exact' })
+    .select('id, nom, prenom, email, role, statut_compte, email_verifie, tenant_id, created_at, updated_at, tenants!tenant_id(nom, slug)', { count: 'exact' })
     .order('created_at', { ascending: false });
 
   if (role) query = query.eq('role', role);
@@ -366,7 +366,7 @@ async function listUsers(req, res) {
 
 // PATCH /api/super-admin/users/:id
 async function updateUser(req, res) {
-  const allowed = ['role', 'statut_compte', 'nom', 'prenom', 'telephone', 'tenant_id'];
+  const allowed = ['role', 'statut_compte', 'email_verifie', 'nom', 'prenom', 'telephone', 'tenant_id'];
   const updates = { updated_at: new Date().toISOString() };
   for (const field of allowed) {
     if (req.body[field] !== undefined) updates[field] = req.body[field];
@@ -377,13 +377,22 @@ async function updateUser(req, res) {
   const { data: target } = await supabaseAdmin.from('profiles').select('nom, prenom, role').eq('id', req.params.id).single();
   if (!target) return res.status(404).json({ error: 'Utilisateur introuvable.' });
 
+  if (updates.statut_compte === 'actif' && updates.email_verifie === undefined) {
+    updates.email_verifie = true;
+  }
+
   const { data, error } = await supabaseAdmin.from('profiles').update(updates).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
-  // Si le statut passe à actif, confirmer automatiquement l'email dans Supabase Auth
-  if (updates.statut_compte === 'actif') {
+  // Si le statut passe à actif ou email_verifie = true, confirmer automatiquement dans Supabase Auth
+  if (updates.statut_compte === 'actif' || updates.email_verifie === true) {
     try {
-      await supabaseAdmin.auth.admin.updateUserById(req.params.id, { email_confirm: true });
+      const { data: authRes } = await supabaseAdmin.auth.admin.getUserById(req.params.id);
+      const prevMeta = authRes?.user?.user_metadata || {};
+      await supabaseAdmin.auth.admin.updateUserById(req.params.id, {
+        email_confirm: true,
+        user_metadata: { ...prevMeta, email_verifie: true, requires_email_verification: false },
+      });
     } catch (e) {
       console.warn('⚠️ Erreur confirmation email Supabase Auth:', e.message);
     }
@@ -391,6 +400,45 @@ async function updateUser(req, res) {
 
   await auditLog(req.user.id, 'user_updated', 'user', req.params.id, `${target.prenom} ${target.nom}`, { fields: Object.keys(updates) }, req.ip);
   res.json({ user: data });
+}
+
+// POST /api/super-admin/users/:id/verify-email
+async function verifyUserEmail(req, res) {
+  const uid = req.params.id;
+  const { data: target, error: targetErr } = await supabaseAdmin
+    .from('profiles')
+    .select('id, nom, prenom, email, statut_compte')
+    .eq('id', uid)
+    .single();
+  if (targetErr || !target) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+
+  const { data: authRes } = await supabaseAdmin.auth.admin.getUserById(uid);
+  const prevMeta = authRes?.user?.user_metadata || {};
+  const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(uid, {
+    email_confirm: true,
+    user_metadata: {
+      ...prevMeta,
+      email_verifie: true,
+      requires_email_verification: false,
+    },
+  });
+  if (authErr) return res.status(400).json({ error: authErr.message });
+
+  const { data: updated, error: profErr } = await supabaseAdmin
+    .from('profiles')
+    .update({
+      email_verifie: true,
+      statut_compte: target.statut_compte === 'en_attente' ? 'actif' : target.statut_compte,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', uid)
+    .select()
+    .single();
+
+  if (profErr) return res.status(400).json({ error: profErr.message });
+
+  await auditLog(req.user.id, 'user_email_verified', 'user', uid, `${target.prenom} ${target.nom} (${target.email})`, {}, req.ip);
+  res.json({ user: updated, message: `E-mail de "${target.prenom} ${target.nom}" confirmé. L'utilisateur peut maintenant se connecter.` });
 }
 
 function formatSupabaseErr(err, fallback = 'Erreur lors de l\'opération.') {
@@ -1118,7 +1166,7 @@ module.exports = {
   updateTenantPlan, listVcLowQuotes, createVcLowQuote, updateVcLowQuoteStatus,
   downloadVcLowQuotePdf, triggerVcLowExpirations,
   getStats, getAuditLogs,
-  listUsers, updateUser, deleteUser, getRolesSummary,
+  listUsers, updateUser, verifyUserEmail, deleteUser, getRolesSummary,
   listAllReservations, cancelReservation,
   listAllPayments,
   listAllFormations, cancelFormation,

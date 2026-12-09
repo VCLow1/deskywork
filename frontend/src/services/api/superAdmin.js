@@ -71,6 +71,8 @@ export const superAdminApi = {
   },
   updateUser: (id, data) =>
     apiFetch(`/api/super-admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  verifyUserEmail: (id) =>
+    apiFetch(`/api/super-admin/users/${id}/verify-email`, { method: 'POST' }),
   deleteUser: (id) =>
     apiFetch(`/api/super-admin/users/${id}`, { method: 'DELETE' }),
   getRolesSummary: () => apiFetch('/api/super-admin/users/roles-summary'),

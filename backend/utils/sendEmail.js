@@ -2,32 +2,43 @@
 // Service d'envoi d'emails — Module C Dev 2 — Étape 4
 // Utilise Nodemailer (SMTP configurable via .env)
 
+const dns = require('dns');
 const nodemailer = require('nodemailer');
 
 // ── Configuration du transporteur SMTP ──────────────────────────────────────
-function createTransporter() {
+async function createTransporter() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const user = process.env.SMTP_USER;
   const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
   const isGmail = host.includes('gmail') || (user || '').endsWith('@gmail.com');
-  const port = parseInt(process.env.SMTP_PORT) || (isGmail ? 465 : 587);
-  const secure = port === 465 || isGmail;
+  const effectiveHost = isGmail ? 'smtp.gmail.com' : host;
+  const port = parseInt(process.env.SMTP_PORT, 10) || (isGmail ? 465 : 587);
+  const secure = port === 465;
+
+  // Résoudre IPv4 via dns.promises.lookup pour éviter les timeouts c-ares/EDNS dans Nodemailer 10 + Node 24
+  let connectHost = effectiveHost;
+  try {
+    const resolved = await dns.promises.lookup(effectiveHost, { family: 4 });
+    if (resolved?.address) connectHost = resolved.address;
+  } catch (_) {}
 
   return nodemailer.createTransport({
-    host: isGmail ? 'smtp.gmail.com' : host,
-    port: isGmail ? 465 : port,
-    secure: secure,
-    family: 4, // Forcer l'IPv4
+    host: connectHost,
+    port,
+    secure,
     auth: { user, pass },
     connectionTimeout: 8000,
-    greetingTimeout: 4000,
+    greetingTimeout: 5000,
     socketTimeout: 8000,
-    tls: { rejectUnauthorized: false },
+    tls: {
+      servername: effectiveHost,
+      rejectUnauthorized: false,
+    },
   });
 }
 
 /**
- * Service universel d'envoi d'emails (HTTP API Resend / Brevo avec fallback SMTP)
+ * Service universel d'envoi d'emails (HTTP API Mailjet / Resend / Brevo avec fallback SMTP)
  */
 async function sendEmailUniversal({ to, subject, html, text, attachments = [] }) {
   const mailjetApiKey = process.env.MAILJET_API_KEY;
@@ -36,6 +47,7 @@ async function sendEmailUniversal({ to, subject, html, text, attachments = [] })
   const brevoApiKey = process.env.BREVO_API_KEY;
   const coworkingName = process.env.COWORKING_NAME || 'DeskyWork';
   const fromUser = process.env.SMTP_USER || 'alabendawed@gmail.com';
+  const emailFrom = process.env.EMAIL_FROM || `${coworkingName} <${fromUser}>`;
 
   // 1. Mailjet API (HTTPS Port 443 — v3.1 Send)
   if (mailjetApiKey && mailjetSecretKey) {
@@ -68,7 +80,31 @@ async function sendEmailUniversal({ to, subject, html, text, attachments = [] })
     return data;
   }
 
-  // 2. Brevo (Sendinblue) API (HTTPS Port 443)
+  // 2. Resend HTTP API (HTTPS Port 443)
+  if (resendApiKey) {
+    console.log(`🚀 Envoi email à ${to} via Resend HTTP API...`);
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${resendApiKey.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: emailFrom,
+        to: [to],
+        subject,
+        html,
+        text,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(`Resend API (${res.status}): ${data?.message || res.statusText}`);
+    }
+    return data;
+  }
+
+  // 3. Brevo (Sendinblue) API (HTTPS Port 443)
   if (brevoApiKey) {
     console.log(`🚀 Envoi email à ${to} via Brevo HTTP API...`);
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -93,15 +129,18 @@ async function sendEmailUniversal({ to, subject, html, text, attachments = [] })
     return data;
   }
 
-  // 3. Fallback Nodemailer SMTP
-  const transporter = createTransporter();
+  // 4. Fallback Nodemailer SMTP
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    throw new Error('Aucun service e-mail configuré (ajoutez RESEND_API_KEY, BREVO_API_KEY, MAILJET_API_KEY ou SMTP_USER/SMTP_PASS).');
+  }
+  const transporter = await createTransporter();
   const sendPromise = transporter.sendMail({
     from: process.env.EMAIL_FROM || `"${coworkingName}" <${fromUser}>`,
     to, subject, text, html, attachments,
   });
 
   const timeoutPromise = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('Délai SMTP dépassé. Sur Render gratuit, les ports SMTP (587/465) sont bloqués. Ajoutez RESEND_API_KEY dans vos variables Render.')), 10000)
+    setTimeout(() => reject(new Error('Délai SMTP dépassé. Ajoutez RESEND_API_KEY ou vérifiez les identifiants SMTP.')), 10000)
   );
 
   return await Promise.race([sendPromise, timeoutPromise]);

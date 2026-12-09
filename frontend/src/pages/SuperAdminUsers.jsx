@@ -383,14 +383,32 @@ export default function SuperAdminUsers({ session }) {
                         )}
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"
-                          style={{ background: statutCfg.bg, color: statutCfg.text }}>
-                          {statutCfg.label}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                            style={{ background: statutCfg.bg, color: statutCfg.text }}>
+                            {statutCfg.label}
+                          </span>
+                          {u.email_verifie === false && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              <span className="material-symbols-outlined" style={{ fontSize: 12 }}>mail_lock</span>
+                              E-mail non vérifié
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-on-surface-variant">{dateInscrit}</td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-1.5 justify-end">
+                          {u.email_verifie === false && (
+                            <button
+                              onClick={() => superAdminApi.verifyUserEmail(u.id).then((r) => { showToast(r?.message || 'E-mail confirmé.'); loadData(); }).catch(e => showError(e.message))}
+                              title="Confirmer l'adresse e-mail pour autoriser la connexion"
+                              className="h-8 px-2.5 rounded-xl flex items-center gap-1 font-bold text-xs bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition-colors"
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>mark_email_read</span>
+                              <span>Vérifier e-mail</span>
+                            </button>
+                          )}
                           {/* Activer / Suspendre / Approuver */}
                           {u.statut_compte === 'actif' ? (
                             <button

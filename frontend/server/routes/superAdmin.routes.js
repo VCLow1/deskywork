@@ -42,6 +42,7 @@ router.get('/super-admin/audit', authenticate, requireSuperAdmin, ctrl.getAuditL
 // Utilisateurs — IMPORTANT: roles-summary avant :id pour éviter le conflit
 router.get('/super-admin/users/roles-summary', authenticate, requireSuperAdmin, ctrl.getRolesSummary);
 router.get('/super-admin/users', authenticate, requireSuperAdmin, ctrl.listUsers);
+router.post('/super-admin/users/:id/verify-email', authenticate, requireSuperAdmin, ctrl.verifyUserEmail);
 router.patch('/super-admin/users/:id', authenticate, requireSuperAdmin, ctrl.updateUser);
 router.delete('/super-admin/users/:id', authenticate, requireSuperAdmin, ctrl.deleteUser);
 

@@ -161,6 +161,42 @@ export default function Register() {
 
       const res = await authUnifiedApi.register(payload);
 
+      if (res.requiresEmailVerification === false) {
+        let sessionReady = false;
+        if (res.authTokenHash) {
+          try {
+            const { data: otpRes, error: otpErr } = await supabase.auth.verifyOtp({
+              token_hash: res.authTokenHash,
+              type: 'magiclink',
+            });
+            if (!otpErr && otpRes?.session) sessionReady = true;
+          } catch (_) {}
+        }
+        if (!sessionReady) {
+          try {
+            const { data: loginRes, error: loginErr } = await supabase.auth.signInWithPassword({
+              email: payload.email,
+              password: payload.password,
+            });
+            if (!loginErr && loginRes?.session) sessionReady = true;
+          } catch (_) {}
+        }
+
+        if (inviteToken) {
+          try { sessionStorage.removeItem('deskywork_invite_token'); } catch (_) {}
+          if (sessionReady) {
+            navigate(`/invitation/${inviteToken}`, { replace: true });
+            return;
+          }
+        }
+        if (sessionReady) {
+          navigate(res.postVerifyRedirect || '/dashboard', { replace: true });
+          return;
+        }
+        navigate(`/login?verified=1&email=${encodeURIComponent(res.email)}`, { replace: true });
+        return;
+      }
+
       navigate(`/verify-email?email=${encodeURIComponent(res.email)}&role=${encodeURIComponent(selectedRole)}`, {
         state: {
           email: res.email,

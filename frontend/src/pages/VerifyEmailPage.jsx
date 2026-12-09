@@ -20,6 +20,7 @@ export default function VerifyEmailPage({ session }) {
   );
   const [code, setCode] = useState('');
   const [countdown, setCountdown] = useState(location.state?.emailSent === false ? 0 : 60);
+  const [mailSentOk, setMailSentOk] = useState(location.state?.emailSent !== false);
 
   const [loading, setLoading] = useState(false);
   const [verifyingToken, setVerifyingToken] = useState(Boolean(tokenParam));
@@ -147,8 +148,11 @@ export default function VerifyEmailPage({ session }) {
     setSuccessMsg('');
     try {
       const res = await authUnifiedApi.resendVerificationEmail(email.trim().toLowerCase());
-      setCountdown(res.cooldownSeconds || 60);
-      setSuccessMsg(res.message || `Un nouvel e-mail de vérification a été envoyé à ${email}.`);
+      setCountdown(res.cooldownSeconds || (res.emailSent ? 60 : 10));
+      setMailSentOk(Boolean(res.emailSent));
+      if (res.emailSent) {
+        setSuccessMsg(res.message || `Un nouvel e-mail de vérification a été envoyé à ${email}.`);
+      }
       if (res.emailWarning) setErrorMsg(res.emailWarning);
     } catch (err) {
       if (err.retryAfter) setCountdown(err.retryAfter);
@@ -211,9 +215,19 @@ export default function VerifyEmailPage({ session }) {
                   Vérifiez votre adresse e-mail
                 </h1>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Un e-mail de vérification a été envoyé à{' '}
-                  <strong className="text-[#100f0d]">{email || 'votre adresse e-mail'}</strong>.
-                  Veuillez cliquer sur le lien (ou saisir le code) pour activer votre compte.
+                  {mailSentOk ? (
+                    <>
+                      Un e-mail de vérification a été envoyé à{' '}
+                      <strong className="text-[#100f0d]">{email || 'votre adresse e-mail'}</strong>.
+                      Veuillez cliquer sur le lien (ou saisir le code) pour activer votre compte.
+                    </>
+                  ) : (
+                    <>
+                      L&apos;envoi automatique de l&apos;e-mail à{' '}
+                      <strong className="text-[#100f0d]">{email || 'votre adresse e-mail'}</strong>{' '}
+                      n&apos;a pas pu aboutir. Cliquez sur « Renvoyer l&apos;e-mail » ci-dessous ou contactez l&apos;administrateur.
+                    </>
+                  )}
                 </p>
               </div>
 

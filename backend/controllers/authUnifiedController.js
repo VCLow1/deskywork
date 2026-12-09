@@ -720,6 +720,27 @@ async function registerUnified(req, res) {
       frontendOrigin,
     });
 
+    // Fallback résilient : si le serveur SMTP/API e-mail échoue à envoyer le code de confirmation,
+    // ne jamais bloquer un Particulier, Entreprise ou Formateur dans un état "Email not confirmed".
+    if (!mailResult.emailSent && !isEstablishment(requestedRole)) {
+      const finalized = await finalizeEmailVerification({ uid: userId, cleanEmail });
+      return res.status(201).json({
+        success: true,
+        userId,
+        email: cleanEmail,
+        requestedRole,
+        requiresEmailVerification: false,
+        autoActivatedOnMailFailure: true,
+        emailSent: false,
+        emailWarning: `Le service d'envoi e-mail est temporairement indisponible (${mailResult.emailError || 'SMTP'}). Votre compte a été activé directement.`,
+        authTokenHash: finalized.authTokenHash,
+        postVerifyRedirect: finalized.postVerifyRedirect,
+        redirectTo: finalized.postVerifyRedirect,
+        organizationId: persisted.organization?.id || null,
+        message: 'Compte créé et activé directement.',
+      });
+    }
+
     return res.status(201).json({
       success: true,
       userId,
@@ -995,11 +1016,13 @@ async function resendVerificationEmail(req, res) {
     });
 
     return res.json({
-      success: true,
+      success: Boolean(mailResult.emailSent),
       emailSent: mailResult.emailSent,
-      cooldownSeconds: 60,
-      emailWarning: mailResult.emailError ? `Attention : ${mailResult.emailError}` : null,
-      message: `Un nouvel e-mail de vérification a été envoyé à ${cleanEmail}.`,
+      cooldownSeconds: mailResult.emailSent ? 60 : 10,
+      emailWarning: mailResult.emailError ? `Échec de l'envoi e-mail : ${mailResult.emailError}` : null,
+      message: mailResult.emailSent
+        ? `Un nouvel e-mail de vérification a été envoyé à ${cleanEmail}.`
+        : 'Impossible d\'envoyer l\'e-mail de vérification pour le moment.',
     });
   } catch (err) {
     console.error('❌ Erreur resendVerificationEmail:', err);
