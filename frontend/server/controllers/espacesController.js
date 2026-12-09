@@ -34,9 +34,14 @@ async function listEspaces(req, res) {
     const list = (data || []).map((e) => {
       const tSettings = settingsByTenant.get(e.tenant_id) || {};
       const archivedIds = new Set(Array.isArray(tSettings.archived_espaces) ? tSettings.archived_espaces : []);
+      const metaMap = (tSettings.espaces_meta && typeof tSettings.espaces_meta === 'object') ? tSettings.espaces_meta : {};
+      const meta = metaMap[e.id] || {};
       const modes = resolveSpaceTaxModes(e, tSettings);
       return {
         ...e,
+        horaires: e.horaires || meta.horaires || '08:00 - 20:00',
+        statut: e.statut || meta.statut || (e.actif === false ? 'inactif' : 'actif'),
+        tarifs_actifs: e.tarifs_actifs || meta.tarifs_actifs,
         tarif_horaire_tax_mode: e.tarif_horaire_tax_mode || modes.horaire,
         tarif_journalier_tax_mode: e.tarif_journalier_tax_mode || modes.journalier,
         tarif_mensuel_tax_mode: e.tarif_mensuel_tax_mode || modes.mensuel,

@@ -351,17 +351,44 @@ async function createEspace(req, res) {
 
   if (error) return res.status(400).json({ error: error.message });
 
-  // Miroir résilient des modes HT/TTC dans tenant.settings
-  const prevModesMap = tenant?.settings?.espaces_tax_modes && typeof tenant.settings.espaces_tax_modes === 'object'
-    ? tenant.settings.espaces_tax_modes
+  // Miroir résilient des modes HT/TTC et métadonnées (horaires, statut) dans tenant.settings
+  const latestSettings = await readTenantSettings(req.tenantId);
+  const prevModesMap = latestSettings.espaces_tax_modes && typeof latestSettings.espaces_tax_modes === 'object'
+    ? latestSettings.espaces_tax_modes
     : {};
-  await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', {
-    ...prevModesMap,
-    [data.id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
-  });
+  const prevMetaMap = latestSettings.espaces_meta && typeof latestSettings.espaces_meta === 'object'
+    ? latestSettings.espaces_meta
+    : {};
+  const resolvedHoraires = data.horaires || horaires || '08:00 - 20:00';
+  const resolvedStatut = data.statut || statut || (isActif ? 'actif' : 'inactif');
+  const resolvedTarifsActifs = data.tarifs_actifs || insertData.tarifs_actifs;
+  await supabaseAdmin
+    .from('tenants')
+    .update({
+      settings: {
+        ...latestSettings,
+        espaces_tax_modes: {
+          ...prevModesMap,
+          [data.id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
+        },
+        espaces_meta: {
+          ...prevMetaMap,
+          [data.id]: {
+            horaires: resolvedHoraires,
+            statut: resolvedStatut,
+            tarifs_actifs: resolvedTarifsActifs,
+          },
+        },
+      },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', req.tenantId);
 
   const enrichedSpace = {
     ...data,
+    horaires: resolvedHoraires,
+    statut: resolvedStatut,
+    tarifs_actifs: resolvedTarifsActifs,
     tarif_horaire_tax_mode: data.tarif_horaire_tax_mode || hMode,
     tarif_journalier_tax_mode: data.tarif_journalier_tax_mode || jMode,
     tarif_mensuel_tax_mode: data.tarif_mensuel_tax_mode || mMode,
@@ -476,9 +503,38 @@ async function updateEspace(req, res) {
     journalier: updates.tarif_journalier_tax_mode || prevModes.journalier,
     mensuel: updates.tarif_mensuel_tax_mode || prevModes.mensuel,
   };
+  const prevMetaMap = tenantSettings.espaces_meta && typeof tenantSettings.espaces_meta === 'object'
+    ? tenantSettings.espaces_meta
+    : {};
+  const prevMeta = prevMetaMap[data.id] || {};
+  const resolvedHoraires = updates.horaires || data.horaires || prevMeta.horaires || '08:00 - 20:00';
+  const resolvedStatut = updates.statut || data.statut || prevMeta.statut || (data.actif === false ? 'inactif' : 'actif');
+  const resolvedTarifsActifs = updates.tarifs_actifs || data.tarifs_actifs || prevMeta.tarifs_actifs;
+
+  const nextSettingsPayload = { ...tenantSettings };
+  let settingsDirty = false;
   if (updates.tarif_horaire_tax_mode || updates.tarif_journalier_tax_mode || updates.tarif_mensuel_tax_mode) {
     const prevMap = tenantSettings.espaces_tax_modes && typeof tenantSettings.espaces_tax_modes === 'object' ? tenantSettings.espaces_tax_modes : {};
-    await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', { ...prevMap, [data.id]: nextModes });
+    nextSettingsPayload.espaces_tax_modes = { ...prevMap, [data.id]: nextModes };
+    settingsDirty = true;
+  }
+  if (updates.horaires !== undefined || updates.statut !== undefined || updates.tarifs_actifs !== undefined) {
+    nextSettingsPayload.espaces_meta = {
+      ...prevMetaMap,
+      [data.id]: {
+        ...prevMeta,
+        horaires: resolvedHoraires,
+        statut: resolvedStatut,
+        tarifs_actifs: resolvedTarifsActifs,
+      },
+    };
+    settingsDirty = true;
+  }
+  if (settingsDirty) {
+    await supabaseAdmin
+      .from('tenants')
+      .update({ settings: nextSettingsPayload, updated_at: new Date().toISOString() })
+      .eq('id', req.tenantId);
   }
 
   await logActivity({
@@ -496,6 +552,9 @@ async function updateEspace(req, res) {
   res.json({
     espace: {
       ...data,
+      horaires: resolvedHoraires,
+      statut: resolvedStatut,
+      tarifs_actifs: resolvedTarifsActifs,
       tarif_horaire_tax_mode: data.tarif_horaire_tax_mode || nextModes.horaire,
       tarif_journalier_tax_mode: data.tarif_journalier_tax_mode || nextModes.journalier,
       tarif_mensuel_tax_mode: data.tarif_mensuel_tax_mode || nextModes.mensuel,
