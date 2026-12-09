@@ -324,7 +324,7 @@ async function notifySuperAdmins(type, message) {
 }
 
 // ── Persistance unifiée selon l'un des 5 rôles ───────────────────────────────
-async function persistRegistrationByRole({ userId, email, requestedRole, payload, existingMetadata = {} }) {
+async function persistRegistrationByRole({ userId, email, requestedRole, payload, existingMetadata = {}, autoVerifyEmail = false }) {
   const cleanEmail = String(email).trim().toLowerCase();
   const { prenom, nom } = splitFullName(
     payload.nom_complet || payload.full_name || payload.nom_gerant,
@@ -363,12 +363,13 @@ async function persistRegistrationByRole({ userId, email, requestedRole, payload
     role: dbRole,
     requested_role: requestedRole,
     type_compte: typeCompteMeta,
-    email_verifie: false,
-    requires_email_verification: true,
+    email_verifie: Boolean(autoVerifyEmail),
+    requires_email_verification: !autoVerifyEmail,
   };
 
   // Mettre à jour metadata Supabase Auth
   await supabaseAdmin.auth.admin.updateUserById(userId, {
+    ...(autoVerifyEmail ? { email_confirm: true } : {}),
     user_metadata: nextMetadata,
   });
 
@@ -381,7 +382,7 @@ async function persistRegistrationByRole({ userId, email, requestedRole, payload
     role: dbRole,
     type_membre: typeMembre,
     statut_compte: statutCompte,
-    email_verifie: false,
+    email_verifie: Boolean(autoVerifyEmail),
     updated_at: new Date().toISOString(),
   };
 
@@ -675,10 +676,12 @@ async function registerUnified(req, res) {
       });
     }
 
+    const skipEmailVerify = !isEstablishment(requestedRole);
+
     const { data: createData, error: createError } = await supabaseAdmin.auth.admin.createUser({
       email: cleanEmail,
       password: body.password,
-      email_confirm: false,
+      email_confirm: skipEmailVerify,
       user_metadata: {
         nom,
         prenom,
@@ -686,8 +689,8 @@ async function registerUnified(req, res) {
         telephone: cleanPhone,
         role: 'member',
         requested_role: requestedRole,
-        email_verifie: false,
-        requires_email_verification: true,
+        email_verifie: skipEmailVerify,
+        requires_email_verification: !skipEmailVerify,
       },
     });
 
@@ -709,7 +712,26 @@ async function registerUnified(req, res) {
       requestedRole,
       payload: body,
       existingMetadata,
+      autoVerifyEmail: skipEmailVerify,
     });
+
+    // Activation directe sans vérification e-mail pour Particulier, Entreprise et Formateur
+    if (skipEmailVerify) {
+      const finalized = await finalizeEmailVerification({ uid: userId, cleanEmail });
+      return res.status(201).json({
+        success: true,
+        userId,
+        email: cleanEmail,
+        requestedRole,
+        requiresEmailVerification: false,
+        emailSent: false,
+        authTokenHash: finalized.authTokenHash,
+        postVerifyRedirect: finalized.postVerifyRedirect,
+        redirectTo: finalized.postVerifyRedirect,
+        organizationId: persisted.organization?.id || null,
+        message: 'Compte créé et activé directement.',
+      });
+    }
 
     const frontendOrigin = resolveFrontendOrigin(req);
     const mailResult = await issueAndSendEmailVerification({
@@ -720,9 +742,7 @@ async function registerUnified(req, res) {
       frontendOrigin,
     });
 
-    // Fallback résilient : si le serveur SMTP/API e-mail échoue à envoyer le code de confirmation,
-    // ne jamais bloquer un Particulier, Entreprise ou Formateur dans un état "Email not confirmed".
-    if (!mailResult.emailSent && !isEstablishment(requestedRole)) {
+    if (!mailResult.emailSent) {
       const finalized = await finalizeEmailVerification({ uid: userId, cleanEmail });
       return res.status(201).json({
         success: true,
@@ -730,14 +750,13 @@ async function registerUnified(req, res) {
         email: cleanEmail,
         requestedRole,
         requiresEmailVerification: false,
-        autoActivatedOnMailFailure: true,
+        isB2BPending: finalized.isB2BPending,
         emailSent: false,
-        emailWarning: `Le service d'envoi e-mail est temporairement indisponible (${mailResult.emailError || 'SMTP'}). Votre compte a été activé directement.`,
-        authTokenHash: finalized.authTokenHash,
+        emailWarning: mailResult.emailError || null,
         postVerifyRedirect: finalized.postVerifyRedirect,
         redirectTo: finalized.postVerifyRedirect,
         organizationId: persisted.organization?.id || null,
-        message: 'Compte créé et activé directement.',
+        message: 'Établissement enregistré et soumis pour validation Super Admin.',
       });
     }
 
@@ -1054,22 +1073,25 @@ async function checkOAuthStatus(req, res) {
     ]);
 
     const meta = req.user.user_metadata || {};
-    const hasCompletedOnboardingFlag = meta.requires_email_verification === false || Boolean(meta.requested_role && profile?.telephone);
+    // Note : le trigger SQL handle_new_user initialise type_membre = 'individuel' par défaut
+    // pour tout nouveau compte Google OAuth. Il ne faut donc PAS considérer type_membre seul
+    // comme preuve d'un compte déjà inscrit.
+    const hasCompletedOnboardingFlag = meta.requires_email_verification === false || Boolean(meta.requested_role);
     const hasNonMemberRole = ['super_admin', 'admin', 'staff', 'formateur'].includes(profile?.role);
     const hasEstablishedFields = Boolean(profile?.telephone && String(profile.telephone).replace(/\D/g, '').length >= 8)
-      || Boolean(profile?.type_membre)
+      || profile?.email_verifie === true
       || (memberships && memberships.length > 0)
       || Boolean(trainerProfile);
 
     const isExistingUser = hasNonMemberRole || hasEstablishedFields || hasCompletedOnboardingFlag;
 
-    // 1. Utilisateur OAuth ayant démarré la complétion et devant encore vérifier son e-mail
-    if (profile?.email_verifie === false && meta.requires_email_verification === true) {
+    // 1. Utilisateur OAuth B2B ayant démarré la complétion et devant vérifier son e-mail
+    if (isEstablishment(meta.requested_role) && profile?.email_verifie === false && meta.requires_email_verification === true) {
       return res.json({
         status: 'needs_email_verification',
         email: profile.email,
-        requestedRole: meta.requested_role || requestedRole || 'MEMBER',
-        redirectTo: `/verify-email?email=${encodeURIComponent(profile.email)}&role=${encodeURIComponent(meta.requested_role || requestedRole || 'MEMBER')}`,
+        requestedRole: meta.requested_role || requestedRole || 'COWORKING_ADMIN',
+        redirectTo: `/verify-email?email=${encodeURIComponent(profile.email)}&role=${encodeURIComponent(meta.requested_role || requestedRole || 'COWORKING_ADMIN')}`,
       });
     }
 
@@ -1178,33 +1200,26 @@ async function completeOAuthRegistration(req, res) {
       requestedRole,
       payload: mergedPayload,
       existingMetadata: req.user.user_metadata || {},
+      autoVerifyEmail: true,
     });
 
-    const { prenom } = splitFullName(
-      mergedPayload.nom_complet || mergedPayload.full_name || mergedPayload.nom_gerant,
-      mergedPayload.prenom,
-      mergedPayload.nom
-    );
-
-    const frontendOrigin = resolveFrontendOrigin(req);
-    const mailResult = await issueAndSendEmailVerification({
-      userId: uid,
-      email,
-      prenom,
-      requestedRole,
-      frontendOrigin,
-    });
+    // Google OAuth garantit déjà la propriété de l'adresse e-mail -> activation directe sans code e-mail
+    const finalized = await finalizeEmailVerification({ uid, cleanEmail: email });
 
     return res.json({
       success: true,
       userId: uid,
       email,
       requestedRole,
-      emailSent: mailResult.emailSent,
-      emailWarning: mailResult.emailError ? `Attention : ${mailResult.emailError}` : null,
+      requiresEmailVerification: false,
+      isB2BPending: finalized.isB2BPending,
+      postVerifyRedirect: finalized.postVerifyRedirect,
+      emailSent: false,
       organizationId: persisted.organization?.id || null,
-      redirectTo: `/verify-email?email=${encodeURIComponent(email)}&role=${encodeURIComponent(requestedRole)}`,
-      message: 'Profil enregistré. Un e-mail de confirmation vient de vous être envoyé.',
+      redirectTo: finalized.postVerifyRedirect,
+      message: finalized.isB2BPending
+        ? 'Établissement enregistré et soumis pour validation Super Admin.'
+        : 'Compte activé avec succès !',
     });
   } catch (err) {
     console.error('❌ Erreur completeOAuthRegistration:', err);

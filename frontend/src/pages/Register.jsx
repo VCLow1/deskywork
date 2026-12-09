@@ -162,6 +162,14 @@ export default function Register() {
       const res = await authUnifiedApi.register(payload);
 
       if (res.requiresEmailVerification === false) {
+        if (res.isB2BPending) {
+          await supabase.auth.signOut().catch(() => {});
+          navigate('/register/pending-b2b', {
+            state: { email: res.email, requestedRole: selectedRole },
+            replace: true,
+          });
+          return;
+        }
         let sessionReady = false;
         if (res.authTokenHash) {
           try {

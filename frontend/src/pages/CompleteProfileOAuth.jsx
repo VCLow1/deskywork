@@ -104,6 +104,28 @@ export default function CompleteProfileOAuth() {
       const res = await authUnifiedApi.completeOAuthRegistration(payload);
       clearPendingOAuthRole();
 
+      if (res.requiresEmailVerification === false) {
+        if (res.isB2BPending) {
+          await supabase.auth.signOut().catch(() => {});
+          navigate('/register/pending-b2b', {
+            state: { email: res.email, requestedRole: selectedRole },
+            replace: true,
+          });
+          return;
+        }
+        await supabase.auth.refreshSession().catch(() => {});
+        const inviteToken = (() => {
+          try { return sessionStorage.getItem('deskywork_invite_token'); } catch (_) { return null; }
+        })();
+        if (inviteToken) {
+          try { sessionStorage.removeItem('deskywork_invite_token'); } catch (_) {}
+          navigate(`/invitation/${inviteToken}`, { replace: true });
+          return;
+        }
+        navigate(res.postVerifyRedirect || '/dashboard', { replace: true });
+        return;
+      }
+
       navigate(`/verify-email?email=${encodeURIComponent(res.email)}&role=${encodeURIComponent(selectedRole)}`, {
         state: {
           email: res.email,
