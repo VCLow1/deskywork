@@ -1,6 +1,6 @@
 // config/supabase.js — Clients Supabase partagés
 const { createClient } = require('@supabase/supabase-js');
-const { createSchemaResilientFetch } = require('./schemaResilience');
+const { createSchemaResilientFetch, patchPostgrestPromiseMethods } = require('./schemaResilience');
 require('dotenv').config();
 
 const resilientFetch = createSchemaResilientFetch();
@@ -14,10 +14,12 @@ if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
 }
 
 // Client admin (service role) — contourne le RLS
-const supabaseAdmin = createClient(
-  supabaseUrl || 'https://knekaeqnasweyrrhtimb.supabase.co',
-  supabaseServiceKey || supabaseAnonKey || 'dummy',
-  { global: { fetch: resilientFetch } }
+const supabaseAdmin = patchPostgrestPromiseMethods(
+  createClient(
+    supabaseUrl || 'https://knekaeqnasweyrrhtimb.supabase.co',
+    supabaseServiceKey || supabaseAnonKey || 'dummy',
+    { global: { fetch: resilientFetch } }
+  )
 );
 
 // Assurer l'existence des buckets de stockage publics (images, avatars, documents)
@@ -44,12 +46,14 @@ ensureStorageBucket();
 
 // Crée un client user authentifié à partir du token JWT
 function getUserClient(token) {
-  return createClient(supabaseUrl, supabaseAnonKey, {
-    global: {
-      headers: { Authorization: `Bearer ${token}` },
-      fetch: resilientFetch,
-    },
-  });
+  return patchPostgrestPromiseMethods(
+    createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        headers: { Authorization: `Bearer ${token}` },
+        fetch: resilientFetch,
+      },
+    })
+  );
 }
 
 module.exports = { supabaseAdmin, getUserClient, supabaseUrl, supabaseAnonKey, supabaseServiceKey };

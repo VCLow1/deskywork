@@ -394,8 +394,41 @@ function createSchemaResilientFetch(baseFetch) {
   };
 }
 
+function patchPostgrestPromiseMethods(client) {
+  if (!client || typeof client.from !== 'function') return client;
+  try {
+    const sampleFilter = client.from('profiles').select('id');
+    const sampleTransform = sampleFilter.limit(1);
+    for (const sample of [sampleFilter, sampleTransform]) {
+      let proto = Object.getPrototypeOf(sample);
+      while (proto && proto !== Object.prototype) {
+        if (typeof proto.then === 'function') {
+          if (typeof proto.catch !== 'function') {
+            proto.catch = function (onRejected) {
+              return this.then(undefined, onRejected);
+            };
+          }
+          if (typeof proto.finally !== 'function') {
+            proto.finally = function (onFinally) {
+              return this.then(
+                (val) => Promise.resolve(typeof onFinally === 'function' ? onFinally() : undefined).then(() => val),
+                (err) => Promise.resolve(typeof onFinally === 'function' ? onFinally() : undefined).then(() => {
+                  throw err;
+                })
+              );
+            };
+          }
+        }
+        proto = Object.getPrototypeOf(proto);
+      }
+    }
+  } catch (_) {}
+  return client;
+}
+
 module.exports = {
   createSchemaResilientFetch,
   extractMissingColumnInfo,
   stripColumnFromSelect,
+  patchPostgrestPromiseMethods,
 };

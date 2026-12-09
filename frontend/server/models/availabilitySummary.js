@@ -69,7 +69,7 @@ async function computeTenantLiveAvailability(
       .select('id, tenant_id, espace_id, unite_id, reservation_id, is_walkin, statut, check_out')
       .in('statut', ['active', 'overtime'])
       .is('check_out', null)
-      .catch(() => ({ data: [] })),
+      .then((r) => (r?.error ? { data: [] } : r), () => ({ data: [] })),
     supabaseAdmin
       .from('formations')
       .select('id, titre, espace_id, date_debut, date_fin, statut')
@@ -83,7 +83,7 @@ async function computeTenantLiveAvailability(
       .eq('tenant_id', tenantId)
       .in('statut', ['active', 'actif', 'a_renouveler'])
       .gte('date_fin', todayYmd)
-      .catch(() => ({ data: [] })),
+      .then((r) => (r?.error ? { data: [] } : r), () => ({ data: [] })),
     listActiveHolds(supabaseAdmin, {
       tenantId,
       dateDebut: startIso,
