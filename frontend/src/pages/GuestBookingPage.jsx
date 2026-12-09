@@ -372,7 +372,7 @@ export default function GuestBookingPage() {
                               {rateH.isActive && (
                                 <p className="mt-2 text-sm font-bold text-[#ff6a2b]">{formatDT(rateH.amount, { showTaxType: rateH.mode })} / h</p>
                               )}
-                              {(rateJ.isActive || rateM.isActive) && (
+                              {(!Array.isArray(esp.custom_packs) || esp.custom_packs.filter((p) => p && p.actif !== false).length === 0) && (rateJ.isActive || rateM.isActive) && (
                                 <p className="mt-1 text-[11px] font-semibold text-slate-500">
                                   {rateJ.isActive ? `${formatDT(rateJ.amount, { showTaxType: rateJ.mode })}/j` : ''}
                                   {rateJ.isActive && rateM.isActive ? ' · ' : ''}

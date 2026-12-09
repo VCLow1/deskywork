@@ -458,7 +458,7 @@ export default function CoworkingDetail() {
                       <p style={{ color: EC.muted, fontSize: '.88rem', margin: '0 0 0.75rem', flex: 1, lineHeight: 1.7 }}>
                         Capacité : jusqu'à <strong style={{ color: EC.navy }}>{esp.capacite}</strong> personnes.
                       </p>
-                      {(rateJ.isActive || rateM.isActive) && (
+                      {activePacks.length === 0 && (rateJ.isActive || rateM.isActive) && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: '0.9rem', fontSize: '.76rem', color: EC.muted, fontWeight: 700 }}>
                           {rateJ.isActive && (
                             <span style={{ background: EC.soft, color: EC.cobalt, padding: '3px 8px', borderRadius: 8 }}>

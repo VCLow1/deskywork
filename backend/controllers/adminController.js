@@ -697,6 +697,13 @@ async function updateEspaceTarifs(req, res) {
   const mMode = normalizeTaxMode(req.body.tarif_mensuel_tax_mode ?? req.body.tax_modes?.mensuel ?? currentModes.mensuel);
 
   const tvaPct = req.body.tva_pct !== undefined ? Number(req.body.tva_pct) : Number(espace.tva_pct ?? DEFAULT_TVA_PCT);
+  const hasCustomPacksPayload = Array.isArray(req.body.custom_packs);
+  const customPacks = hasCustomPacksPayload
+    ? sanitizeCustomPacks(req.body.custom_packs, tvaPct)
+    : resolveSpaceCustomPacks(espace, tenantSettings);
+
+  const activeCustomPacks = customPacks.filter((p) => p.actif !== false);
+
   const tarifsActifs = req.body.tarifs_actifs && typeof req.body.tarifs_actifs === 'object'
     ? {
         horaire: Boolean(req.body.tarifs_actifs.horaire),
@@ -705,8 +712,8 @@ async function updateEspaceTarifs(req, res) {
       }
     : (espace.tarifs_actifs || { horaire: true, journalier: true, mensuel: true });
 
-  if (!tarifsActifs.horaire && !tarifsActifs.journalier && !tarifsActifs.mensuel) {
-    return res.status(400).json({ error: 'Au moins un type de tarif (Horaire, Journalier ou Mensuel) doit être actif.' });
+  if (!tarifsActifs.horaire && !tarifsActifs.journalier && !tarifsActifs.mensuel && activeCustomPacks.length === 0) {
+    return res.status(400).json({ error: 'Au moins un tarif ou forfait actif doit être défini.' });
   }
 
   const resolveTarifPair = (active, mode, rawInput, rawHt, rawTtc, existingTtc) => {
@@ -733,11 +740,6 @@ async function updateEspaceTarifs(req, res) {
   const hHT = hPair.ht;
   const jHT = jPair.ht;
   const mHT = mPair.ht;
-
-  const hasCustomPacksPayload = Array.isArray(req.body.custom_packs);
-  const customPacks = hasCustomPacksPayload
-    ? sanitizeCustomPacks(req.body.custom_packs, tvaPct)
-    : resolveSpaceCustomPacks(espace, tenantSettings);
 
   const updates = {
     tva_pct: tvaPct,

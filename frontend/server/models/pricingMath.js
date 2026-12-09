@@ -113,6 +113,16 @@ function normalizeCustomPackUnit(unit) {
   return clean.startsWith('/') ? clean : `/${clean}`;
 }
 
+function normalizePackCategory(cat, unite = '') {
+  const c = String(cat || '').toLowerCase().trim();
+  if (['horaire', 'journalier', 'mensuel', 'autre'].includes(c)) return c;
+  const u = String(unite || '').toLowerCase();
+  if (u === '/h' || u.includes('heure')) return 'horaire';
+  if (u === '/jour' || u === '/j' || (u.includes('jour') && !u.includes('demi'))) return 'journalier';
+  if (u === '/mois' || u.includes('mois')) return 'mensuel';
+  return 'autre';
+}
+
 function sanitizeCustomPacks(rawPacks, tvaPct = DEFAULT_TVA_PCT) {
   if (!Array.isArray(rawPacks)) return [];
   return rawPacks
@@ -122,12 +132,14 @@ function sanitizeCustomPacks(rawPacks, tvaPct = DEFAULT_TVA_PCT) {
       const rawInput = p.prix_input ?? p.prix ?? (mode === 'HT' ? p.prix_ht : p.prix_ttc) ?? 0;
       const pair = computePairFromInput(rawInput, mode, tvaPct);
       const id = String(p.id || '').trim() || (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `pack-${Date.now()}-${idx}`);
-      const nom = String(p.nom || '').trim() || `Pack ${idx + 1}`;
+      const nom = String(p.nom || '').trim() || `Tarif ${idx + 1}`;
       const details = String(p.details || '').trim();
       const unite = normalizeCustomPackUnit(p.unite);
+      const categorie = normalizePackCategory(p.categorie, unite);
       return {
         id,
         nom,
+        categorie,
         prix: mode === 'HT' ? pair.ht : pair.ttc,
         prix_ht: pair.ht,
         prix_ttc: pair.ttc,
