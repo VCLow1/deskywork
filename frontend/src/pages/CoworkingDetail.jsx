@@ -4,7 +4,7 @@ import { guestApi } from '../services/api';
 import BrandLogo from '../components/layout/BrandLogo';
 import { useTheme } from '../context/ThemeContext';
 import { formatDT } from '../utils/format';
-import { getDisplayedSpaceRate } from '../utils/pricingMath';
+import { getDisplayedSpaceRate, getDisplayedCustomPackPrice, DEFAULT_TVA_PCT } from '../utils/pricingMath';
 import { PARTNER_THIRTY_THREE_BASE64, PARTNER_NERO_BASE64 } from '../assets/partners/partnerLogos';
 
 /* ─── Charte DeskyWork dynamique ─── */
@@ -435,6 +435,8 @@ export default function CoworkingDetail() {
               const rateH = getDisplayedSpaceRate(esp, 'horaire');
               const rateJ = getDisplayedSpaceRate(esp, 'journalier');
               const rateM = getDisplayedSpaceRate(esp, 'mensuel');
+              const activePacks = (Array.isArray(esp.custom_packs) ? esp.custom_packs : []).filter((p) => p && p.actif !== false);
+              const espTva = Number(esp.tva_pct ?? DEFAULT_TVA_PCT);
               return (
                 <div key={esp.id} className="col-md-6 col-lg-4">
                   <div style={{ background: EC.cardBg, borderRadius: 22, overflow: 'hidden', border: `1.5px solid ${EC.outline}`, boxShadow: dark ? '0 12px 28px rgba(0,0,0,0.4)' : '0 12px 28px rgba(15,23,42,0.06)', height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -468,6 +470,38 @@ export default function CoworkingDetail() {
                               {formatDT(rateM.amount, { showTaxType: rateM.mode })} / mois
                             </span>
                           )}
+                        </div>
+                      )}
+                      {activePacks.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: '0.9rem' }}>
+                          {activePacks.map((pack, pIdx) => {
+                            const pInfo = getDisplayedCustomPackPrice(pack, espTva);
+                            return (
+                              <div
+                                key={pack.id || pIdx}
+                                style={{
+                                  background: dark ? 'rgba(249,93,0,0.08)' : '#fff7ed',
+                                  border: `1px solid ${dark ? 'rgba(249,93,0,0.28)' : 'rgba(249,93,0,0.2)'}`,
+                                  borderRadius: 12,
+                                  padding: '8px 11px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                                  <span style={{ fontFamily: 'Sora', fontWeight: 800, fontSize: '.78rem', color: EC.navy }}>
+                                    {pack.nom}
+                                  </span>
+                                  <span style={{ fontWeight: 800, fontSize: '.78rem', color: '#f95d00', whiteSpace: 'nowrap' }}>
+                                    {formatDT(pInfo.amount, { showTaxType: pInfo.mode })} {pInfo.unite}
+                                  </span>
+                                </div>
+                                {pack.details && (
+                                  <p style={{ margin: '4px 0 0', fontSize: '.74rem', lineHeight: 1.45, color: EC.muted, whiteSpace: 'pre-line' }}>
+                                    {pack.details}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                       <button

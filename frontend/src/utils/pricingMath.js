@@ -131,3 +131,30 @@ export function checkRateCoherence({
   }
   return warnings;
 }
+
+export function normalizeCustomPackUnit(unit) {
+  const clean = String(unit || '').trim();
+  if (!clean) return '/pack';
+  return clean.startsWith('/') ? clean : `/${clean}`;
+}
+
+export function getDisplayedCustomPackPrice(pack, tvaPct = DEFAULT_TVA_PCT) {
+  if (!pack || typeof pack !== 'object') {
+    return { mode: 'TTC', amount: 0, secondaryAmount: 0, secondaryMode: 'HT', ht: 0, ttc: 0, unite: '/pack' };
+  }
+  const mode = normalizeTaxMode(pack.tax_mode || 'TTC');
+  const rawInput = pack.prix_input ?? pack.prix ?? (mode === 'HT' ? pack.prix_ht : pack.prix_ttc) ?? 0;
+  const pair = computePairFromInput(rawInput, mode, tvaPct);
+  const amount = mode === 'HT' ? pair.ht : pair.ttc;
+  const secondaryAmount = mode === 'HT' ? pair.ttc : pair.ht;
+  const secondaryMode = mode === 'HT' ? 'TTC' : 'HT';
+  return {
+    mode,
+    amount,
+    secondaryAmount,
+    secondaryMode,
+    ht: pair.ht,
+    ttc: pair.ttc,
+    unite: normalizeCustomPackUnit(pack.unite),
+  };
+}

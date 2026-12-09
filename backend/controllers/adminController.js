@@ -20,7 +20,7 @@ const {
   getVcLowQuoteById,
 } = require('../models/tenantEntitlements');
 const { generateVcLowQuotePDF } = require('../utils/generateVcLowQuotePdf');
-const { roundMillime, computeTTC, computeHTFromTTC, normalizeTaxMode, resolveSpaceTaxModes, computePairFromInput } = require('../models/pricingMath');
+const { roundMillime, computeTTC, computeHTFromTTC, normalizeTaxMode, resolveSpaceTaxModes, computePairFromInput, sanitizeCustomPacks, resolveSpaceCustomPacks } = require('../models/pricingMath');
 const {
   logActivity,
   listActivityLogs,
@@ -734,6 +734,11 @@ async function updateEspaceTarifs(req, res) {
   const jHT = jPair.ht;
   const mHT = mPair.ht;
 
+  const hasCustomPacksPayload = Array.isArray(req.body.custom_packs);
+  const customPacks = hasCustomPacksPayload
+    ? sanitizeCustomPacks(req.body.custom_packs, tvaPct)
+    : resolveSpaceCustomPacks(espace, tenantSettings);
+
   const updates = {
     tva_pct: tvaPct,
     tarifs_actifs: tarifsActifs,
@@ -746,6 +751,7 @@ async function updateEspaceTarifs(req, res) {
     tarif_horaire_tax_mode: hMode,
     tarif_journalier_tax_mode: jMode,
     tarif_mensuel_tax_mode: mMode,
+    custom_packs: customPacks,
   };
 
   let { data: updated, error } = await supabaseAdmin.from('espaces').update(updates).eq('id', id).select().single();
@@ -771,14 +777,30 @@ async function updateEspaceTarifs(req, res) {
   }
   if (error) return res.status(400).json({ error: error.message });
 
-  // Toujours persister les modes HT/TTC indépendants dans settings comme miroir sûr
+  // Toujours persister les modes HT/TTC et les packs sur mesure dans settings comme miroir sûr
   const prevModesMap = tenantSettings.espaces_tax_modes && typeof tenantSettings.espaces_tax_modes === 'object'
     ? tenantSettings.espaces_tax_modes
     : {};
-  await writeTenantSettingsKey(req.tenantId, 'espaces_tax_modes', {
-    ...prevModesMap,
-    [id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
-  });
+  const prevPacksMap = tenantSettings.espaces_custom_packs && typeof tenantSettings.espaces_custom_packs === 'object'
+    ? tenantSettings.espaces_custom_packs
+    : {};
+  await supabaseAdmin
+    .from('tenants')
+    .update({
+      settings: {
+        ...tenantSettings,
+        espaces_tax_modes: {
+          ...prevModesMap,
+          [id]: { horaire: hMode, journalier: jMode, mensuel: mMode },
+        },
+        espaces_custom_packs: {
+          ...prevPacksMap,
+          [id]: customPacks,
+        },
+      },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', req.tenantId);
 
   const histRow = {
     id: crypto.randomUUID(),
@@ -793,6 +815,7 @@ async function updateEspaceTarifs(req, res) {
     tarif_mensuel_tax_mode: mMode,
     tva_pct: tvaPct,
     tarifs_actifs: tarifsActifs,
+    custom_packs: customPacks,
     modifie_par: req.user?.id || null,
     modifie_par_nom: `${req.user?.prenom || ''} ${req.user?.nom || ''}`.trim() || req.user?.email || 'Admin',
     note: String(req.body.note || '').trim() || null,
@@ -811,6 +834,7 @@ async function updateEspaceTarifs(req, res) {
       tarif_mensuel_tax_mode: mMode,
       tva_pct: tvaPct,
       tarifs_actifs: tarifsActifs,
+      custom_packs: customPacks,
       modifie_par: req.user?.id || null,
       note: histRow.note,
     });
@@ -854,6 +878,7 @@ async function updateEspaceTarifs(req, res) {
   res.json({
     espace: {
       ...updated,
+      custom_packs: customPacks,
       tarif_horaire_tax_mode: updated.tarif_horaire_tax_mode || hMode,
       tarif_journalier_tax_mode: updated.tarif_journalier_tax_mode || jMode,
       tarif_mensuel_tax_mode: updated.tarif_mensuel_tax_mode || mMode,

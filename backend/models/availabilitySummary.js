@@ -1,7 +1,7 @@
 // models/availabilitySummary.js — Source unique de vérité pour la disponibilité (Accueil / Tunnel / Plan 2D)
 const { loadSpaceUnitsForTenant, SHARED_SPACE_TYPES } = require('./bookingAvailability');
 const { listActiveHolds } = require('./bookingHolds');
-const { computeHTFromTTC, computeTTC, DEFAULT_TVA_PCT, roundMillime, resolveSpaceTaxModes } = require('./pricingMath');
+const { computeHTFromTTC, computeTTC, DEFAULT_TVA_PCT, roundMillime, resolveSpaceTaxModes, resolveSpaceCustomPacks } = require('./pricingMath');
 
 function safeParseNotes(notes) {
   if (!notes) return null;
@@ -303,6 +303,7 @@ async function computeTenantLiveAvailability(
       tarif_mensuel_ht: monthlyHT,
       tarif_mensuel_tax_mode: taxModes.mensuel,
       tarifs_actifs: esp.tarifs_actifs || { horaire: true, journalier: dailyTTC > 0, mensuel: monthlyTTC > 0 },
+      custom_packs: resolveSpaceCustomPacks(esp, settings),
       tva_pct: tvaPct,
       photo_url: photos[0] || null,
       photos,

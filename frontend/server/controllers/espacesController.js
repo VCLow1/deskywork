@@ -3,7 +3,7 @@ const { supabaseAdmin } = require('../config/supabase');
 const { applyTenantFilter } = require('../middleware/guards');
 const { getBookingAvailability, FORMATION_ROOM_UNAVAILABLE } = require('../models/helpers');
 const { logActivity, hasFutureUntreatedReservations } = require('../models/activityLogger');
-const { resolveSpaceTaxModes } = require('../models/pricingMath');
+const { resolveSpaceTaxModes, resolveSpaceCustomPacks } = require('../models/pricingMath');
 
 async function listEspaces(req, res) {
   try {
@@ -37,11 +37,13 @@ async function listEspaces(req, res) {
       const metaMap = (tSettings.espaces_meta && typeof tSettings.espaces_meta === 'object') ? tSettings.espaces_meta : {};
       const meta = metaMap[e.id] || {};
       const modes = resolveSpaceTaxModes(e, tSettings);
+      const customPacks = resolveSpaceCustomPacks(e, tSettings);
       return {
         ...e,
         horaires: e.horaires || meta.horaires || '08:00 - 20:00',
         statut: e.statut || meta.statut || (e.actif === false ? 'inactif' : 'actif'),
         tarifs_actifs: e.tarifs_actifs || meta.tarifs_actifs,
+        custom_packs: customPacks,
         tarif_horaire_tax_mode: e.tarif_horaire_tax_mode || modes.horaire,
         tarif_journalier_tax_mode: e.tarif_journalier_tax_mode || modes.journalier,
         tarif_mensuel_tax_mode: e.tarif_mensuel_tax_mode || modes.mensuel,

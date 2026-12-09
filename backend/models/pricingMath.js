@@ -105,6 +105,49 @@ function checkRateCoherence({
   return warnings;
 }
 
+const crypto = require('crypto');
+
+function normalizeCustomPackUnit(unit) {
+  const clean = String(unit || '').trim();
+  if (!clean) return '/pack';
+  return clean.startsWith('/') ? clean : `/${clean}`;
+}
+
+function sanitizeCustomPacks(rawPacks, tvaPct = DEFAULT_TVA_PCT) {
+  if (!Array.isArray(rawPacks)) return [];
+  return rawPacks
+    .filter((p) => p && typeof p === 'object')
+    .map((p, idx) => {
+      const mode = normalizeTaxMode(p.tax_mode || 'TTC');
+      const rawInput = p.prix_input ?? p.prix ?? (mode === 'HT' ? p.prix_ht : p.prix_ttc) ?? 0;
+      const pair = computePairFromInput(rawInput, mode, tvaPct);
+      const id = String(p.id || '').trim() || (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `pack-${Date.now()}-${idx}`);
+      const nom = String(p.nom || '').trim() || `Pack ${idx + 1}`;
+      const details = String(p.details || '').trim();
+      const unite = normalizeCustomPackUnit(p.unite);
+      return {
+        id,
+        nom,
+        prix: mode === 'HT' ? pair.ht : pair.ttc,
+        prix_ht: pair.ht,
+        prix_ttc: pair.ttc,
+        tax_mode: mode,
+        unite,
+        details,
+        actif: p.actif !== false,
+      };
+    });
+}
+
+function resolveSpaceCustomPacks(space, tenantSettings = null) {
+  if (Array.isArray(space?.custom_packs) && space.custom_packs.length > 0) {
+    return space.custom_packs;
+  }
+  const fromSettings = tenantSettings?.espaces_custom_packs?.[space?.id];
+  if (Array.isArray(fromSettings)) return fromSettings;
+  return Array.isArray(space?.custom_packs) ? space.custom_packs : [];
+}
+
 module.exports = {
   DEFAULT_TVA_PCT,
   roundMillime,
@@ -115,4 +158,7 @@ module.exports = {
   computePairFromInput,
   getDisplayedSpaceRate,
   checkRateCoherence,
+  normalizeCustomPackUnit,
+  sanitizeCustomPacks,
+  resolveSpaceCustomPacks,
 };

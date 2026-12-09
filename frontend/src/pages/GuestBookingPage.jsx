@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { guestApi } from '../services/api';
 import { SPACE_TYPE_LABELS } from '../constants/spaceTypes';
 import { formatDT, formatDateTunis, formatTimeTunis, tunisLocalToISO, getMinDateTimeLocalTunis, isTunisDateTimeInPast } from '../utils/format';
-import { getDisplayedSpaceRate } from '../utils/pricingMath';
+import { getDisplayedSpaceRate, getDisplayedCustomPackPrice, DEFAULT_TVA_PCT } from '../utils/pricingMath';
 import { validateTunisianPhone, normalizeTunisianPhone } from '../utils/tunisianPhone';
 import TunisianPhoneInput from '../components/common/TunisianPhoneInput';
 
@@ -378,6 +378,24 @@ export default function GuestBookingPage() {
                                   {rateJ.isActive && rateM.isActive ? ' · ' : ''}
                                   {rateM.isActive ? `${formatDT(rateM.amount, { showTaxType: rateM.mode })}/mois` : ''}
                                 </p>
+                              )}
+                              {Array.isArray(esp.custom_packs) && esp.custom_packs.filter((p) => p && p.actif !== false).length > 0 && (
+                                <div className="mt-2 space-y-1">
+                                  {esp.custom_packs
+                                    .filter((p) => p && p.actif !== false)
+                                    .map((pack, pIdx) => {
+                                      const pInfo = getDisplayedCustomPackPrice(pack, Number(esp.tva_pct ?? DEFAULT_TVA_PCT));
+                                      return (
+                                        <div key={pack.id || pIdx} className="rounded-lg bg-orange-50/70 border border-[#ff6a2b]/20 px-2 py-1 text-[11px]">
+                                          <div className="flex items-center justify-between gap-2 font-bold text-slate-800">
+                                            <span>{pack.nom}</span>
+                                            <span className="text-[#ff6a2b] whitespace-nowrap">{formatDT(pInfo.amount, { showTaxType: pInfo.mode })} {pInfo.unite}</span>
+                                          </div>
+                                          {pack.details && <p className="mt-0.5 text-slate-500 whitespace-pre-line">{pack.details}</p>}
+                                        </div>
+                                      );
+                                    })}
+                                </div>
                               )}
                             </button>
                           );

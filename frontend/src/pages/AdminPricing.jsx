@@ -16,7 +16,19 @@ import {
   normalizeTaxMode,
   resolveSpaceTaxModes,
   computePairFromInput,
+  getDisplayedCustomPackPrice,
+  normalizeCustomPackUnit,
 } from '../utils/pricingMath';
+
+const CUSTOM_PACK_UNIT_PRESETS = [
+  '/heure',
+  '/demi-journée',
+  '/jour',
+  '/semaine',
+  '/mois',
+  '/pack',
+  '/forfait',
+];
 
 const ITEMS_PER_PAGE = 10;
 
@@ -125,6 +137,19 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
           ? { horaire: Boolean(esp.tarifs_actifs.horaire), journalier: Boolean(esp.tarifs_actifs.journalier), mensuel: Boolean(esp.tarifs_actifs.mensuel) }
           : { horaire: true, journalier: jHT > 0, mensuel: mHT > 0 };
         if (!actifs.horaire && !actifs.journalier && !actifs.mensuel) actifs.horaire = true;
+        const packsArr = Array.isArray(esp.custom_packs) ? esp.custom_packs : [];
+        const hydratedPacks = packsArr.map((p, pIdx) => {
+          const disp = getDisplayedCustomPackPrice(p, tva);
+          return {
+            id: String(p?.id || `${esp.id}-pack-${pIdx}-${Date.now()}`),
+            nom: String(p?.nom || '').trim() || `Pack ${pIdx + 1}`,
+            tax_mode: disp.mode,
+            prix_input: String(roundMillime(disp.amount)),
+            unite: disp.unite || '/pack',
+            details: String(p?.details || ''),
+            actif: p?.actif !== false,
+          };
+        });
         drafts[esp.id] = {
           tva_pct: tva,
           tarifs_actifs: actifs,
@@ -134,6 +159,7 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
             journalier: String(roundMillime(taxModes.journalier === 'HT' ? jHT : jTTC)),
             mensuel: String(roundMillime(taxModes.mensuel === 'HT' ? mHT : mTTC)),
           },
+          custom_packs: hydratedPacks,
           note: '',
         };
       });
@@ -250,6 +276,22 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
         ? computePairFromInput(d.inputs?.mensuel ?? 0, modes.mensuel, tva)
         : { mode: normalizeTaxMode(modes.mensuel), ht: 0, ttc: 0 };
 
+      const customPacksPayload = (Array.isArray(d.custom_packs) ? d.custom_packs : []).map((p, idx) => {
+        const pMode = normalizeTaxMode(p.tax_mode || 'TTC');
+        const pPair = computePairFromInput(p.prix_input ?? 0, pMode, tva);
+        return {
+          id: p.id || `${esp.id}-pack-${Date.now()}-${idx}`,
+          nom: String(p.nom || '').trim() || `Pack ${idx + 1}`,
+          tax_mode: pMode,
+          prix: pMode === 'HT' ? pPair.ht : pPair.ttc,
+          prix_ht: pPair.ht,
+          prix_ttc: pPair.ttc,
+          unite: normalizeCustomPackUnit(p.unite),
+          details: String(p.details || '').trim(),
+          actif: p.actif !== false,
+        };
+      });
+
       await tenantAdminApi.updateEspaceTarifs(esp.id, {
         tva_pct: tva,
         tarifs_actifs: d.tarifs_actifs,
@@ -262,9 +304,14 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
         tarif_journalier: jPair.ttc,
         tarif_mensuel_ht: mPair.ht,
         tarif_mensuel: mPair.ttc,
+        custom_packs: customPacksPayload,
         note: d.note || '',
       });
-      setRateSuccess(`Tarifs enregistrés pour "${esp.nom}" (Horaire ${hPair.mode}, Journalier ${jPair.mode}, Mensuel ${mPair.mode}).`);
+      setRateSuccess(
+        `Tarifs enregistrés pour "${esp.nom}" (Horaire ${hPair.mode}, Journalier ${jPair.mode}, Mensuel ${mPair.mode}${
+          customPacksPayload.length > 0 ? ` · ${customPacksPayload.length} pack${customPacksPayload.length > 1 ? 's' : ''} sur mesure` : ''
+        }).`
+      );
       await loadData();
       if (typeof onTarifsSaved === 'function') {
         await onTarifsSaved();
@@ -349,11 +396,13 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
               tarifs_actifs: { horaire: true, journalier: false, mensuel: false },
               tax_modes: { horaire: 'TTC', journalier: 'TTC', mensuel: 'TTC' },
               inputs: { horaire: '0', journalier: '0', mensuel: '0' },
+              custom_packs: [],
               note: '',
             };
             const tva = Number(d.tva_pct ?? DEFAULT_TVA_PCT);
             const modes = d.tax_modes || { horaire: 'TTC', journalier: 'TTC', mensuel: 'TTC' };
             const inputs = d.inputs || { horaire: '0', journalier: '0', mensuel: '0' };
+            const customPacks = Array.isArray(d.custom_packs) ? d.custom_packs : [];
             const hPair = computePairFromInput(inputs.horaire, modes.horaire, tva);
             const jPair = computePairFromInput(inputs.journalier, modes.journalier, tva);
             const mPair = computePairFromInput(inputs.mensuel, modes.mensuel, tva);
@@ -383,6 +432,46 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                 tax_modes: { ...modes, [key]: nextMode },
                 inputs: { ...inputs, [key]: String(roundMillime(converted)) },
               });
+            };
+
+            const addCustomPack = () => {
+              const nextPack = {
+                id: `pack-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                nom: `Pack sur mesure ${customPacks.length + 1}`,
+                tax_mode: 'TTC',
+                prix_input: '0',
+                unite: '/pack',
+                details: '',
+                actif: true,
+              };
+              updateDraft({ custom_packs: [...customPacks, nextPack] });
+            };
+            const updateCustomPack = (packId, patch) => {
+              updateDraft({
+                custom_packs: customPacks.map((p) => (p.id === packId ? { ...p, ...patch } : p)),
+              });
+            };
+            const switchCustomPackTaxMode = (pack, targetMode) => {
+              const curMode = normalizeTaxMode(pack.tax_mode || 'TTC');
+              const nextMode = normalizeTaxMode(targetMode);
+              if (curMode === nextMode) return;
+              const curPair = computePairFromInput(pack.prix_input ?? 0, curMode, tva);
+              const converted = nextMode === 'HT' ? curPair.ht : curPair.ttc;
+              updateCustomPack(pack.id, {
+                tax_mode: nextMode,
+                prix_input: String(roundMillime(converted)),
+              });
+            };
+            const duplicateCustomPack = (pack) => {
+              const copy = {
+                ...pack,
+                id: `pack-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                nom: `${pack.nom} (copie)`,
+              };
+              updateDraft({ custom_packs: [...customPacks, copy] });
+            };
+            const removeCustomPack = (packId) => {
+              updateDraft({ custom_packs: customPacks.filter((p) => p.id !== packId) });
             };
 
             return (
@@ -485,6 +574,169 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                   </div>
                 )}
 
+                {/* Packs & Offres sur mesure illimités par espace */}
+                <div className="pt-2 border-t border-outline-variant/15 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-[#f95d00]" style={{ fontSize: 18 }}>sell</span>
+                      <span className="font-sora font-bold text-xs sm:text-sm text-primary">
+                        Packs &amp; formules sur mesure
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-[#f95d00] border border-[#f95d00]/20">
+                        {customPacks.length} · Illimité
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addCustomPack}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-[#f95d00]/40 bg-orange-50/70 text-[#f95d00] hover:bg-[#f95d00] hover:text-white transition-colors cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>add_circle</span>
+                      Ajouter un pack
+                    </button>
+                  </div>
+
+                  {customPacks.length === 0 ? (
+                    <div className="p-3.5 rounded-2xl border border-dashed border-outline-variant/30 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-on-surface-variant m-0">
+                        Créez autant de packs sur mesure que vous voulez pour cet espace (nom, prix HT/TTC, durée et tous les détails inclus).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={addCustomPack}
+                        className="text-xs font-bold text-[#f95d00] hover:underline cursor-pointer"
+                      >
+                        + Créer un premier pack
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      {customPacks.map((pack, pIdx) => {
+                        const pMode = normalizeTaxMode(pack.tax_mode || 'TTC');
+                        const pPair = computePairFromInput(pack.prix_input ?? 0, pMode, tva);
+                        const pSecondaryAmt = pMode === 'HT' ? pPair.ttc : pPair.ht;
+                        const pSecondaryType = pMode === 'HT' ? 'TTC' : 'HT';
+                        const isPresetUnit = CUSTOM_PACK_UNIT_PRESETS.includes(pack.unite);
+                        return (
+                          <div
+                            key={pack.id}
+                            className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                              pack.actif !== false
+                                ? 'border-[#f95d00]/30 bg-orange-50/20'
+                                : 'border-outline-variant/20 bg-slate-50/70 opacity-70'
+                            }`}
+                          >
+                            {/* Ligne 1 : Actif + Nom personnalisable + Actions */}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-1 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={pack.actif !== false}
+                                  onChange={(e) => updateCustomPack(pack.id, { actif: e.target.checked })}
+                                  title={pack.actif !== false ? 'Pack actif (visible)' : 'Pack désactivé'}
+                                  className="w-4 h-4 accent-[#f95d00] shrink-0 cursor-pointer"
+                                />
+                                <input
+                                  type="text"
+                                  value={pack.nom}
+                                  onChange={(e) => updateCustomPack(pack.id, { nom: e.target.value })}
+                                  placeholder={`Nom du pack ${pIdx + 1} (ex: Pass Demi-Journée…)`}
+                                  className="w-full px-3 py-1.5 rounded-xl border border-outline-variant/30 bg-white text-xs sm:text-sm font-sora font-bold text-primary focus:border-[#f95d00] outline-none"
+                                />
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => duplicateCustomPack(pack)}
+                                  title="Dupliquer ce pack"
+                                  className="w-7 h-7 rounded-lg border border-outline-variant/25 bg-white text-on-surface-variant hover:text-[#f95d00] hover:border-[#f95d00]/40 flex items-center justify-center cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: 15 }}>content_copy</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeCustomPack(pack.id)}
+                                  title="Supprimer ce pack"
+                                  className="w-7 h-7 rounded-lg border border-red-200 bg-white text-red-500 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined" style={{ fontSize: 15 }}>delete</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Ligne 2 : Prix + Switch HT/TTC + Unité / Période sur mesure */}
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                              <div className="sm:col-span-5 flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.001"
+                                  value={pack.prix_input ?? ''}
+                                  onChange={(e) => updateCustomPack(pack.id, { prix_input: e.target.value })}
+                                  placeholder="Prix"
+                                  className="w-full px-3 py-1.5 rounded-xl border border-outline-variant/30 bg-white text-sm font-mono font-bold text-primary focus:border-[#f95d00] outline-none"
+                                />
+                                <div className="inline-flex rounded-lg border border-outline-variant/30 bg-white p-0.5 text-[11px] font-bold shrink-0">
+                                  {['HT', 'TTC'].map((m) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() => switchCustomPackTaxMode(pack, m)}
+                                      className="px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                                      style={pMode === m ? { backgroundColor: '#f95d00', color: '#ffffff' } : { color: '#64748b' }}
+                                    >
+                                      {m}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="sm:col-span-7 flex items-center gap-1.5">
+                                <select
+                                  value={isPresetUnit ? pack.unite : '__custom__'}
+                                  onChange={(e) => {
+                                    if (e.target.value !== '__custom__') {
+                                      updateCustomPack(pack.id, { unite: e.target.value });
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl border border-outline-variant/30 bg-white text-xs font-semibold text-primary outline-none"
+                                >
+                                  {CUSTOM_PACK_UNIT_PRESETS.map((u) => (
+                                    <option key={u} value={u}>{u}</option>
+                                  ))}
+                                  <option value="__custom__">Personnalisé…</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  value={pack.unite || ''}
+                                  onChange={(e) => updateCustomPack(pack.id, { unite: e.target.value })}
+                                  placeholder="/demi-journée, /10h…"
+                                  className="w-full px-2.5 py-1.5 rounded-xl border border-outline-variant/30 bg-white text-xs font-semibold text-[#f95d00] focus:border-[#f95d00] outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <p className="text-[11px] text-on-surface-variant font-semibold m-0">
+                              Équivalent : <Money amount={pSecondaryAmt} showTaxType={pSecondaryType} /> {normalizeCustomPackUnit(pack.unite)}
+                            </p>
+
+                            {/* Ligne 3 : Tous les détails sur mesure */}
+                            <div>
+                              <textarea
+                                rows={2}
+                                value={pack.details || ''}
+                                onChange={(e) => updateCustomPack(pack.id, { details: e.target.value })}
+                                placeholder="Tous les détails sur mesure : horaires d'accès, nombre d'heures/jours, équipements & boissons inclus, conditions…"
+                                className="w-full px-3 py-2 rounded-xl border border-outline-variant/30 bg-white text-xs text-primary leading-relaxed focus:border-[#f95d00] outline-none resize-y"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <input
                     type="text"
@@ -525,6 +777,7 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                     <th className="py-2.5 px-3">Journalier HT</th>
                     <th className="py-2.5 px-3">Mensuel HT</th>
                     <th className="py-2.5 px-3">TVA</th>
+                    <th className="py-2.5 px-3">Packs sur mesure</th>
                     <th className="py-2.5 px-3">Note</th>
                   </tr>
                 </thead>
@@ -537,6 +790,11 @@ export default function AdminPricing({ session, embedded = false, initialTab = n
                       <td className="py-2.5 px-3"><Money amount={h.tarif_journalier_ht} showTaxType="HT" /></td>
                       <td className="py-2.5 px-3"><Money amount={h.tarif_mensuel_ht} showTaxType="HT" /></td>
                       <td className="py-2.5 px-3">{h.tva_pct}%</td>
+                      <td className="py-2.5 px-3 text-xs text-on-surface-variant">
+                        {Array.isArray(h.custom_packs) && h.custom_packs.length > 0
+                          ? `${h.custom_packs.length} (${h.custom_packs.map((p) => p.nom).slice(0, 2).join(', ')}${h.custom_packs.length > 2 ? '…' : ''})`
+                          : '—'}
+                      </td>
                       <td className="py-2.5 px-3 text-xs text-on-surface-variant">{h.note || '—'}</td>
                     </tr>
                   ))}

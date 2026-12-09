@@ -9,7 +9,7 @@ import { useTheme } from '../context/ThemeContext';
 import { guestApi, floorPlansApi, memberPortalApi } from '../services/api';
 import { getBookerNav } from '../utils/roles';
 import { formatPriceOrFree, getNextQuarterHourTunis, parseOpeningHours, getTodayTunisYmd, getNowTunisHHMM, isTunisDateTimeInPast, getNextAvailableTunisTimeSlot } from '../utils/format';
-import { getDisplayedSpaceRate } from '../utils/pricingMath';
+import { getDisplayedSpaceRate, getDisplayedCustomPackPrice, DEFAULT_TVA_PCT } from '../utils/pricingMath';
 import { spaceTypeLabel, EQUIPMENTS } from '../constants/spaceTypes';
 import { getDefaultTunisSlot, getTodayTunisDate } from '../components/floorplan/floorPlanConstants';
 import Money from '../components/common/Money';
@@ -1890,6 +1890,39 @@ export default function BookingStep1({ session }) {
                                     : 'Salle privative réservée exclusivement pour vous.'
                                 }`}
                             </p>
+
+                            {Array.isArray(space.custom_packs) && space.custom_packs.filter((p) => p && p.actif !== false).length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                <span className="text-[11px] font-bold uppercase tracking-wider block text-[#f95d00]">
+                                  Packs &amp; formules sur mesure
+                                </span>
+                                <div className="space-y-1.5">
+                                  {space.custom_packs
+                                    .filter((p) => p && p.actif !== false)
+                                    .map((pack, pIdx) => {
+                                      const pInfo = getDisplayedCustomPackPrice(pack, Number(space.tva_pct ?? DEFAULT_TVA_PCT));
+                                      return (
+                                        <div
+                                          key={pack.id || pIdx}
+                                          className="rounded-xl px-2.5 py-2 text-xs border border-[#f95d00]/20 bg-orange-50/40"
+                                        >
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="font-bold" style={{ color: textMain }}>{pack.nom}</span>
+                                            <span className="font-extrabold text-[#f95d00] whitespace-nowrap">
+                                              <Money amount={pInfo.amount} showTaxType={pInfo.mode} /> {pInfo.unite}
+                                            </span>
+                                          </div>
+                                          {pack.details && (
+                                            <p className="m-0 mt-0.5 text-[11px] leading-snug whitespace-pre-line" style={{ color: textMuted }}>
+                                              {pack.details}
+                                            </p>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            )}
 
                             {/* Sélecteur d'unité / poste libre (Open space ou multi-unités) */}
                             {Array.isArray(space.unites) && space.unites.filter((u) => u.is_free).length > 0 && (
